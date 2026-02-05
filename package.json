@@ -1,0 +1,367 @@
+{
+  "name": "freetp",
+  "displayName": "FreeTP",
+  "description": "A powerful FTP extension for VS Code - Connect, sync, compare, and transfer files with ease",
+  "version": "1.0.0",
+  "publisher": "freetp",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "ftp",
+    "ftps",
+    "upload",
+    "download",
+    "sync",
+    "remote",
+    "transfer"
+  ],
+  "activationEvents": [
+    "workspaceContains:.ftpconfig.json"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "freetp-explorer",
+          "title": "FreeTP",
+          "icon": "media/ftp-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "freetp-explorer": [
+        {
+          "id": "ftpExplorer",
+          "name": "Remote Files",
+          "icon": "media/ftp-icon.svg"
+        },
+        {
+          "id": "ftpQueue",
+          "name": "Transfer Queue"
+        },
+        {
+          "id": "ftpHistory",
+          "name": "Transfer History"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "freetp.connect",
+        "title": "FreeTP: Connect to FTP Server",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "freetp.disconnect",
+        "title": "FreeTP: Disconnect",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "freetp.refresh",
+        "title": "FreeTP: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "freetp.uploadFile",
+        "title": "FreeTP: Upload File",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "freetp.uploadFolder",
+        "title": "FreeTP: Upload Folder",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "freetp.downloadFile",
+        "title": "FreeTP: Download File",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "freetp.downloadFolder",
+        "title": "FreeTP: Download Folder",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "freetp.compareFile",
+        "title": "FreeTP: Compare with Remote",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "freetp.syncLocalToRemote",
+        "title": "FreeTP: Sync Local → Remote",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "freetp.syncRemoteToLocal",
+        "title": "FreeTP: Sync Remote → Local",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "freetp.previewSync",
+        "title": "FreeTP: Preview Sync Changes",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "freetp.deleteRemote",
+        "title": "FreeTP: Delete Remote File/Folder",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "freetp.renameRemote",
+        "title": "FreeTP: Rename Remote File/Folder",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "freetp.createFolder",
+        "title": "FreeTP: Create Remote Folder",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "freetp.editProfile",
+        "title": "FreeTP: Edit Connection Profile",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "freetp.switchProfile",
+        "title": "FreeTP: Switch Connection Profile",
+        "icon": "$(account)"
+      },
+      {
+        "command": "freetp.pauseQueue",
+        "title": "FreeTP: Pause Transfer Queue",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "freetp.resumeQueue",
+        "title": "FreeTP: Resume Transfer Queue",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "freetp.clearQueue",
+        "title": "FreeTP: Clear Transfer Queue",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "freetp.openRemoteFile",
+        "title": "FreeTP: Open Remote File",
+        "icon": "$(file)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "freetp.connect",
+          "when": "view == ftpExplorer && !freetp.connected",
+          "group": "navigation@1"
+        },
+        {
+          "command": "freetp.disconnect",
+          "when": "view == ftpExplorer && freetp.connected",
+          "group": "navigation@1"
+        },
+        {
+          "command": "freetp.refresh",
+          "when": "view == ftpExplorer",
+          "group": "navigation@2"
+        },
+        {
+          "command": "freetp.syncLocalToRemote",
+          "when": "view == ftpExplorer && freetp.connected",
+          "group": "navigation@3"
+        },
+        {
+          "command": "freetp.pauseQueue",
+          "when": "view == ftpQueue && freetp.queueRunning",
+          "group": "navigation"
+        },
+        {
+          "command": "freetp.resumeQueue",
+          "when": "view == ftpQueue && !freetp.queueRunning",
+          "group": "navigation"
+        },
+        {
+          "command": "freetp.clearQueue",
+          "when": "view == ftpQueue",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "freetp.downloadFile",
+          "when": "view == ftpExplorer && viewItem == file",
+          "group": "1_transfer@1"
+        },
+        {
+          "command": "freetp.downloadFolder",
+          "when": "view == ftpExplorer && viewItem == folder",
+          "group": "1_transfer@1"
+        },
+        {
+          "command": "freetp.uploadFile",
+          "when": "view == ftpExplorer && viewItem == folder",
+          "group": "1_transfer@2"
+        },
+        {
+          "command": "freetp.compareFile",
+          "when": "view == ftpExplorer && viewItem == file",
+          "group": "2_compare@1"
+        },
+        {
+          "command": "freetp.openRemoteFile",
+          "when": "view == ftpExplorer && viewItem == file",
+          "group": "3_open@1"
+        },
+        {
+          "command": "freetp.renameRemote",
+          "when": "view == ftpExplorer",
+          "group": "4_edit@1"
+        },
+        {
+          "command": "freetp.deleteRemote",
+          "when": "view == ftpExplorer",
+          "group": "4_edit@2"
+        },
+        {
+          "command": "freetp.createFolder",
+          "when": "view == ftpExplorer && viewItem == folder",
+          "group": "5_create@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "freetp.uploadFile",
+          "when": "freetp.connected && !explorerResourceIsFolder",
+          "group": "freetp@1"
+        },
+        {
+          "command": "freetp.uploadFolder",
+          "when": "freetp.connected && explorerResourceIsFolder",
+          "group": "freetp@1"
+        },
+        {
+          "command": "freetp.compareFile",
+          "when": "freetp.connected && !explorerResourceIsFolder",
+          "group": "freetp@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "freetp.uploadFile",
+          "when": "freetp.connected",
+          "group": "freetp@1"
+        },
+        {
+          "command": "freetp.compareFile",
+          "when": "freetp.connected",
+          "group": "freetp@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "freetp.uploadFile",
+        "key": "ctrl+shift+u",
+        "mac": "cmd+shift+u",
+        "when": "editorTextFocus && freetp.connected"
+      },
+      {
+        "command": "freetp.downloadFile",
+        "key": "ctrl+shift+d",
+        "mac": "cmd+shift+d",
+        "when": "freetp.connected"
+      },
+      {
+        "command": "freetp.compareFile",
+        "key": "ctrl+shift+c",
+        "mac": "cmd+shift+c",
+        "when": "editorTextFocus && freetp.connected"
+      }
+    ],
+    "configuration": {
+      "title": "FreeTP",
+      "properties": {
+        "freetp.autoUploadOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically upload files to the FTP server when saved"
+        },
+        "freetp.confirmBeforeUpload": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show confirmation dialog before uploading files"
+        },
+        "freetp.confirmBeforeDownload": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show confirmation dialog before downloading files (overwrite local)"
+        },
+        "freetp.confirmBeforeDelete": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show confirmation dialog before deleting remote files"
+        },
+        "freetp.parallelConnections": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Number of parallel FTP connections for bulk transfers"
+        },
+        "freetp.connectionTimeout": {
+          "type": "number",
+          "default": 30000,
+          "description": "Connection timeout in milliseconds"
+        },
+        "freetp.autoReconnect": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically reconnect when connection is lost"
+        },
+        "freetp.showTransferNotifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show notification when transfers complete"
+        },
+        "freetp.defaultIgnorePatterns": {
+          "type": "array",
+          "default": [
+            "node_modules",
+            ".git",
+            ".DS_Store",
+            "Thumbs.db",
+            "*.log",
+            ".ftpconfig.json"
+          ],
+          "description": "Default patterns to ignore during sync operations"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts",
+    "test": "node ./out/test/runTest.js",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.13.0",
+    "@typescript-eslint/parser": "^6.13.0",
+    "eslint": "^8.54.0",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "basic-ftp": "^5.0.4",
+    "glob": "^10.3.10",
+    "ignore": "^5.3.0"
+  }
+}
