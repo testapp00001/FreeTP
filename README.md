@@ -2,8 +2,6 @@
 
 A powerful FTP extension for VS Code - Connect, sync, compare, and transfer files with ease.
 
-![FreeTP Banner](media/ftp-icon.svg)
-
 ## Features
 
 ### 🔌 Easy Connection Management
@@ -42,7 +40,6 @@ A powerful FTP extension for VS Code - Connect, sync, compare, and transfer file
 
 ### ⚡ Fast Bulk Transfers
 
-- **Parallel connections**: 3-5 concurrent FTP connections
 - **Transfer queue**: View and manage pending transfers
 - **Progress tracking**: Real-time progress for all transfers
 - **Pause/Resume**: Control the transfer queue

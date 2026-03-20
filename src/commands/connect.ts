@@ -1,8 +1,11 @@
 import * as vscode from 'vscode';
+import * as path from 'path';
+import * as fs from 'fs';
 import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { ProfileManager } from '../config/ProfileManager';
 import { FtpProfile } from '../types';
 import { logger } from '../utils/logger';
+import { getWorkspaceRoot } from '../utils/fileUtils';
 
 /**
  * Register connect/disconnect commands
@@ -38,6 +41,27 @@ export function registerConnectCommands(
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.editProfile', async () => {
             await editProfileCommand(profileManager);
+        })
+    );
+
+    // Change password command
+    context.subscriptions.push(
+        vscode.commands.registerCommand('freetp.changePassword', async () => {
+            await changePasswordCommand(connectionManager, profileManager);
+        })
+    );
+
+    // Map folder to profile command
+    context.subscriptions.push(
+        vscode.commands.registerCommand('freetp.mapFolderToProfile', async (uri?: vscode.Uri) => {
+            await mapFolderToProfileCommand(profileManager, uri);
+        })
+    );
+
+    // Unmap folder command
+    context.subscriptions.push(
+        vscode.commands.registerCommand('freetp.unmapFolder', async () => {
+            await unmapFolderCommand(profileManager);
         })
     );
 }
@@ -118,25 +142,14 @@ async function createNewProfile(
     connectionManager: FtpConnectionManager,
     profileManager: ProfileManager
 ): Promise<boolean> {
-    const profileWithPwd = await profileManager.createProfileFromInput() as (FtpProfile & { password?: string }) | undefined;
+    const profile = await profileManager.createProfileWithDefaults();
     
-    if (!profileWithPwd) {
+    if (!profile) {
         return false;
     }
 
-    const password = (profileWithPwd as any).password;
-    delete (profileWithPwd as any).password;
-
-    // Save profile
-    await profileManager.saveProfile(profileWithPwd, false);
-    
-    // Store password
-    if (password) {
-        await connectionManager.storePassword(profileWithPwd.name, password);
-    }
-
-    // Connect
-    return await connectionManager.connect(profileWithPwd, password);
+    // Don't auto-connect — user needs to edit the config file with real server details first
+    return false;
 }
 
 async function switchProfileCommand(
@@ -280,4 +293,142 @@ async function editProfileCommand(profileManager: ProfileManager): Promise<void>
 
     await profileManager.saveProfile(profile, false);
     vscode.window.showInformationMessage(`Updated ${choice.label} for ${profile.name}`);
+}
+
+/**
+ * Change password for a profile
+ */
+async function changePasswordCommand(
+    connectionManager: FtpConnectionManager,
+    profileManager: ProfileManager
+): Promise<void> {
+    await profileManager.loadWorkspaceConfig();
+    const profiles = profileManager.getAllProfiles();
+
+    if (profiles.length === 0) {
+        vscode.window.showInformationMessage('No FTP profiles configured');
+        return;
+    }
+
+    const selected = await vscode.window.showQuickPick(
+        profiles.map(p => ({
+            label: p.name,
+            detail: `${p.username}@${p.host}:${p.port}`,
+            profile: p
+        })),
+        { placeHolder: 'Select profile to change password' }
+    );
+
+    if (!selected) {
+        return;
+    }
+
+    const newPassword = await vscode.window.showInputBox({
+        prompt: `Enter new password for ${selected.profile.name}`,
+        password: true,
+        ignoreFocusOut: true,
+        validateInput: (value) => !value ? 'Password cannot be empty' : null
+    });
+
+    if (!newPassword) {
+        return;
+    }
+
+    await connectionManager.storePassword(selected.profile.name, newPassword);
+    vscode.window.showInformationMessage(`Password updated for ${selected.profile.name}`);
+}
+
+/**
+ * Map a workspace folder to a specific FTP profile
+ */
+async function mapFolderToProfileCommand(
+    profileManager: ProfileManager,
+    uri?: vscode.Uri
+): Promise<void> {
+    const workspaceRoot = getWorkspaceRoot();
+    if (!workspaceRoot) {
+        vscode.window.showErrorMessage('No workspace folder open');
+        return;
+    }
+
+    await profileManager.loadWorkspaceConfig();
+    const profiles = profileManager.getAllProfiles();
+
+    if (profiles.length === 0) {
+        vscode.window.showInformationMessage('No FTP profiles configured. Create a profile first.');
+        return;
+    }
+
+    // Get the folder path
+    let folderPath: string | undefined;
+
+    if (uri) {
+        folderPath = path.relative(workspaceRoot, uri.fsPath).replace(/\\/g, '/');
+    } else {
+        // Let user pick a folder from workspace
+        const folders = await vscode.window.showOpenDialog({
+            canSelectFiles: false,
+            canSelectFolders: true,
+            canSelectMany: false,
+            defaultUri: vscode.Uri.file(workspaceRoot),
+            title: 'Select folder to map to a profile'
+        });
+
+        if (!folders || folders.length === 0) {
+            return;
+        }
+
+        folderPath = path.relative(workspaceRoot, folders[0].fsPath).replace(/\\/g, '/');
+    }
+
+    if (!folderPath || folderPath.startsWith('..')) {
+        vscode.window.showErrorMessage('Selected folder must be within the workspace');
+        return;
+    }
+
+    // Select profile
+    const selected = await vscode.window.showQuickPick(
+        profiles.map(p => ({
+            label: p.name,
+            detail: `${p.username}@${p.host}:${p.port} → ${p.remotePath}`,
+            profile: p
+        })),
+        { placeHolder: `Select profile to map to "${folderPath}"` }
+    );
+
+    if (!selected) {
+        return;
+    }
+
+    await profileManager.setFolderMapping(folderPath, selected.profile.name);
+    vscode.window.showInformationMessage(`Mapped "${folderPath}" → profile "${selected.profile.name}"`);
+}
+
+/**
+ * Remove a folder-to-profile mapping
+ */
+async function unmapFolderCommand(profileManager: ProfileManager): Promise<void> {
+    await profileManager.loadWorkspaceConfig();
+    const config = profileManager.getConfig();
+    
+    if (!config?.folderMappings || Object.keys(config.folderMappings).length === 0) {
+        vscode.window.showInformationMessage('No folder mappings configured');
+        return;
+    }
+
+    const items = Object.entries(config.folderMappings).map(([folder, profileName]) => ({
+        label: folder,
+        description: `→ ${profileName}`,
+    }));
+
+    const selected = await vscode.window.showQuickPick(items, {
+        placeHolder: 'Select mapping to remove'
+    });
+
+    if (!selected) {
+        return;
+    }
+
+    await profileManager.removeFolderMapping(selected.label);
+    vscode.window.showInformationMessage(`Removed mapping for "${selected.label}"`);
 }

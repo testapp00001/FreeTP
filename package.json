@@ -4,7 +4,6 @@
   "description": "A powerful FTP extension for VS Code - Connect, sync, compare, and transfer files with ease",
   "version": "1.0.0",
   "publisher": "freetp",
-  "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -21,6 +20,7 @@
     "transfer"
   ],
   "activationEvents": [
+    "workspaceContains:.vscode/ftpconfig.json",
     "workspaceContains:.ftpconfig.json"
   ],
   "main": "./dist/extension.js",
@@ -151,6 +151,21 @@
         "command": "freetp.openRemoteFile",
         "title": "FreeTP: Open Remote File",
         "icon": "$(file)"
+      },
+      {
+        "command": "freetp.changePassword",
+        "title": "FreeTP: Change Password",
+        "icon": "$(key)"
+      },
+      {
+        "command": "freetp.mapFolderToProfile",
+        "title": "FreeTP: Map Folder to Profile",
+        "icon": "$(link)"
+      },
+      {
+        "command": "freetp.unmapFolder",
+        "title": "FreeTP: Remove Folder Mapping",
+        "icon": "$(unlink)"
       }
     ],
     "menus": {
@@ -248,6 +263,11 @@
           "command": "freetp.compareFile",
           "when": "freetp.connected && !explorerResourceIsFolder",
           "group": "freetp@2"
+        },
+        {
+          "command": "freetp.mapFolderToProfile",
+          "when": "explorerResourceIsFolder",
+          "group": "freetp@3"
         }
       ],
       "editor/context": [
@@ -260,6 +280,25 @@
           "command": "freetp.compareFile",
           "when": "freetp.connected",
           "group": "freetp@2"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "freetp.uploadFile",
+          "when": "freetp.connected",
+          "group": "freetp@1"
+        },
+        {
+          "command": "freetp.compareFile",
+          "when": "freetp.connected",
+          "group": "freetp@2"
+        }
+      ],
+      "scm/resourceFolder/context": [
+        {
+          "command": "freetp.uploadFolder",
+          "when": "freetp.connected",
+          "group": "freetp@1"
         }
       ]
     },
@@ -336,7 +375,7 @@
             ".DS_Store",
             "Thumbs.db",
             "*.log",
-            ".ftpconfig.json"
+            ".vscode/ftpconfig.json"
           ],
           "description": "Default patterns to ignore during sync operations"
         }

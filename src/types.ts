@@ -84,4 +84,6 @@ export interface FtpConfig {
     profiles: Omit<FtpProfile, 'password'>[];
     activeProfile?: string;
     ignorePatterns?: string[];
+    /** Maps relative folder paths to profile names */
+    folderMappings?: Record<string, string>;
 }

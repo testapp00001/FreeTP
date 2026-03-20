@@ -5,7 +5,9 @@ import { FtpConfig, FtpProfile } from '../types';
 import { logger } from '../utils/logger';
 import { getWorkspaceRoot } from '../utils/fileUtils';
 
-const CONFIG_FILE_NAME = '.ftpconfig.json';
+const CONFIG_DIR = '.vscode';
+const CONFIG_FILE_NAME = 'ftpconfig.json';
+const OLD_CONFIG_FILE_NAME = '.ftpconfig.json';
 const DEFAULT_CONFIG_VERSION = '1.0.0';
 
 /**
@@ -45,9 +47,15 @@ export class ProfileManager {
             return null;
         }
 
-        this.configPath = path.join(workspaceRoot, CONFIG_FILE_NAME);
+        this.configPath = path.join(workspaceRoot, CONFIG_DIR, CONFIG_FILE_NAME);
 
         try {
+            // Check for old config at root and offer migration
+            const oldConfigPath = path.join(workspaceRoot, OLD_CONFIG_FILE_NAME);
+            if (!fs.existsSync(this.configPath) && fs.existsSync(oldConfigPath)) {
+                await this.migrateOldConfig(oldConfigPath, this.configPath);
+            }
+
             if (fs.existsSync(this.configPath)) {
                 const content = await fs.promises.readFile(this.configPath, 'utf-8');
                 this.config = JSON.parse(content) as FtpConfig;
@@ -59,6 +67,36 @@ export class ProfileManager {
         }
 
         return null;
+    }
+
+    /**
+     * Migrate old .ftpconfig.json from root to .vscode/ftpconfig.json
+     */
+    private async migrateOldConfig(oldPath: string, newPath: string): Promise<void> {
+        const migrate = await vscode.window.showInformationMessage(
+            'FreeTP config found at project root. Move to .vscode/ftpconfig.json?',
+            'Move', 'Keep Old Location'
+        );
+
+        if (migrate === 'Move') {
+            try {
+                const dir = path.dirname(newPath);
+                if (!fs.existsSync(dir)) {
+                    await fs.promises.mkdir(dir, { recursive: true });
+                }
+                await fs.promises.copyFile(oldPath, newPath);
+                await fs.promises.unlink(oldPath);
+                logger.info(`Migrated config from ${oldPath} to ${newPath}`);
+                vscode.window.showInformationMessage('FreeTP config moved to .vscode/ftpconfig.json');
+            } catch (error) {
+                logger.error('Failed to migrate config', error as Error);
+                // Fall back to old path
+                this.configPath = oldPath;
+            }
+        } else {
+            // User chose to keep old location
+            this.configPath = oldPath;
+        }
     }
 
     /**
@@ -88,7 +126,12 @@ export class ProfileManager {
             throw new Error('No workspace folder open');
         }
 
-        this.configPath = path.join(workspaceRoot, CONFIG_FILE_NAME);
+        const configDir = path.join(workspaceRoot, CONFIG_DIR);
+        if (!fs.existsSync(configDir)) {
+            await fs.promises.mkdir(configDir, { recursive: true });
+        }
+
+        this.configPath = path.join(configDir, CONFIG_FILE_NAME);
         this.config = {
             version: DEFAULT_CONFIG_VERSION,
             profiles: [],
@@ -193,99 +236,62 @@ export class ProfileManager {
     }
 
     /**
-     * Create profile from user input
+     * Create profile with default values and open config for editing
      */
-    async createProfileFromInput(): Promise<FtpProfile | undefined> {
-        // Profile name
-        const name = await vscode.window.showInputBox({
-            prompt: 'Profile name',
-            placeHolder: 'My FTP Server',
-            validateInput: (value) => {
-                if (!value.trim()) return 'Profile name is required';
-                if (this.getProfile(value)) return 'Profile with this name already exists';
-                return null;
-            }
-        });
-        if (!name) return undefined;
-
-        // Host
-        const host = await vscode.window.showInputBox({
-            prompt: 'FTP Host',
-            placeHolder: 'ftp.example.com',
-            validateInput: (value) => !value.trim() ? 'Host is required' : null
-        });
-        if (!host) return undefined;
-
-        // Port
-        const portStr = await vscode.window.showInputBox({
-            prompt: 'FTP Port',
-            value: '21',
-            validateInput: (value) => {
-                const port = parseInt(value);
-                if (isNaN(port) || port < 1 || port > 65535) {
-                    return 'Invalid port number';
+    async createProfileWithDefaults(name?: string): Promise<FtpProfile | undefined> {
+        // Only ask for profile name if not provided
+        if (!name) {
+            name = await vscode.window.showInputBox({
+                prompt: 'Profile name',
+                placeHolder: 'My FTP Server',
+                validateInput: (value) => {
+                    if (!value.trim()) return 'Profile name is required';
+                    if (this.getProfile(value)) return 'Profile with this name already exists';
+                    return null;
                 }
-                return null;
-            }
-        });
-        if (!portStr) return undefined;
-        const port = parseInt(portStr);
-
-        // Protocol
-        const protocol = await vscode.window.showQuickPick(
-            [
-                { label: 'FTP', value: 'ftp', description: 'Standard FTP (unencrypted)' },
-                { label: 'FTPS', value: 'ftps', description: 'FTP over TLS (secure)' },
-            ],
-            { placeHolder: 'Select protocol' }
-        );
-        if (!protocol) return undefined;
-
-        // Username
-        const username = await vscode.window.showInputBox({
-            prompt: 'Username',
-            placeHolder: 'username',
-            validateInput: (value) => !value.trim() ? 'Username is required' : null
-        });
-        if (!username) return undefined;
-
-        // Password (will be stored securely)
-        const password = await vscode.window.showInputBox({
-            prompt: 'Password',
-            password: true,
-            ignoreFocusOut: true
-        });
-
-        // Remote path
-        const remotePath = await vscode.window.showInputBox({
-            prompt: 'Remote path (root folder on server)',
-            value: '/',
-            placeHolder: '/var/www/html'
-        });
-        if (remotePath === undefined) return undefined;
-
-        // Passive mode
-        const passiveMode = await vscode.window.showQuickPick(
-            [
-                { label: 'Passive Mode', value: true, description: 'Recommended for most firewalls' },
-                { label: 'Active Mode', value: false, description: 'May not work behind NAT' },
-            ],
-            { placeHolder: 'Select connection mode' }
-        );
-        if (!passiveMode) return undefined;
+            });
+        }
+        if (!name) return undefined;
 
         const profile: FtpProfile = {
             name,
-            host,
-            port,
-            username,
-            remotePath: remotePath || '/',
-            protocol: protocol.value as 'ftp' | 'ftps',
-            passive: passiveMode.value,
+            host: 'ftp.example.com',
+            port: 21,
+            username: 'username',
+            remotePath: '/',
+            protocol: 'ftp',
+            passive: true,
             autoConnect: false,
         };
 
-        return { ...profile, password } as FtpProfile & { password?: string };
+        // Ensure config exists
+        if (!this.config) {
+            await this.initConfig();
+        }
+
+        // Save profile
+        await this.saveProfile(profile, false);
+
+        // Open config file for editing
+        if (this.configPath) {
+            const doc = await vscode.workspace.openTextDocument(this.configPath);
+            const editor = await vscode.window.showTextDocument(doc);
+
+            // Find the new profile in the document and reveal it
+            const text = doc.getText();
+            const profileIndex = text.indexOf(`"name": "${name}"`);
+            if (profileIndex >= 0) {
+                const pos = doc.positionAt(profileIndex);
+                editor.selection = new vscode.Selection(pos, pos);
+                editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+            }
+
+            vscode.window.showInformationMessage(
+                `Profile "${name}" created with defaults. Edit the config file to set your server details, then connect.`
+            );
+        }
+
+        return profile;
     }
 
     /**
@@ -315,6 +321,70 @@ export class ProfileManager {
      */
     getConfig(): FtpConfig | null {
         return this.config;
+    }
+
+    /**
+     * Get profile for a specific folder path based on folder mappings
+     */
+    getProfileForFolder(relativePath: string): FtpProfile | undefined {
+        if (!this.config?.folderMappings) {
+            return undefined;
+        }
+
+        const normalized = relativePath.replace(/\\/g, '/');
+
+        // Find the most specific (longest) matching folder mapping
+        let bestMatch = '';
+        let bestProfileName = '';
+
+        for (const [folder, profileName] of Object.entries(this.config.folderMappings)) {
+            if (normalized.startsWith(folder) && folder.length > bestMatch.length) {
+                bestMatch = folder;
+                bestProfileName = profileName;
+            }
+        }
+
+        if (bestProfileName) {
+            return this.getProfile(bestProfileName);
+        }
+
+        return undefined;
+    }
+
+    /**
+     * Set a folder-to-profile mapping
+     */
+    async setFolderMapping(folderPath: string, profileName: string): Promise<void> {
+        if (!this.config) {
+            await this.initConfig();
+        }
+
+        if (!this.config!.folderMappings) {
+            this.config!.folderMappings = {};
+        }
+
+        this.config!.folderMappings[folderPath] = profileName;
+        await this.saveWorkspaceConfig();
+        logger.info(`Mapped folder "${folderPath}" to profile "${profileName}"`);
+    }
+
+    /**
+     * Remove a folder mapping
+     */
+    async removeFolderMapping(folderPath: string): Promise<void> {
+        if (!this.config?.folderMappings) {
+            return;
+        }
+
+        delete this.config.folderMappings[folderPath];
+
+        // Clean up empty object
+        if (Object.keys(this.config.folderMappings).length === 0) {
+            delete this.config.folderMappings;
+        }
+
+        await this.saveWorkspaceConfig();
+        logger.info(`Removed folder mapping for "${folderPath}"`);
     }
 
     dispose(): void {

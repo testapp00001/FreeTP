@@ -51,6 +51,12 @@ async function compareFileCommand(
             remotePath = ftpItem.path;
             localPath = remoteToLocalPath(ftpItem.path, workspaceRoot, profile.remotePath);
         } 
+        // Called from SCM (Source Control) context menu
+        else if (uri && uri.resourceUri) {
+            localPath = uri.resourceUri.fsPath;
+            const relativePath = path.relative(workspaceRoot, localPath);
+            remotePath = path.posix.join(profile.remotePath, relativePath.replace(/\\/g, '/'));
+        }
         // Called from local file explorer or editor
         else if (uri instanceof vscode.Uri) {
             localPath = uri.fsPath;

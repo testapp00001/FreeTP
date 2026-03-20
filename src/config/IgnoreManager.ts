@@ -60,7 +60,7 @@ export class IgnoreManager {
             '.DS_Store',
             'Thumbs.db',
             '*.log',
-            '.ftpconfig.json'
+            '.vscode/ftpconfig.json'
         ]);
 
         this.ignoreInstance = ignore();
@@ -194,7 +194,7 @@ out/
 # Config files with sensitive data
 .env
 .env.local
-.ftpconfig.json
+.vscode/ftpconfig.json
 `;
 
         await fs.promises.writeFile(filePath, content, 'utf-8');

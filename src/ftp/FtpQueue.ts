@@ -139,34 +139,28 @@ export class FtpQueue {
     }
 
     /**
-     * Process queue with parallel connections
+     * Process queue sequentially (one at a time)
+     * Note: basic-ftp doesn't support concurrent operations on the same connection
      */
     private async processQueue(): Promise<void> {
         if (this.isRunning || this.isPaused) {
             return;
         }
         
-        const config = vscode.workspace.getConfiguration('freetp');
-        const maxParallel = config.get<number>('parallelConnections', 3);
-        
         this.isRunning = true;
         await vscode.commands.executeCommand('setContext', 'freetp.queueRunning', true);
         
-        // Process items in parallel
+        // Process items one at a time (sequential)
         while (this.queue.some(item => item.status === 'pending') && !this.isPaused) {
-            // Get pending items up to max parallel
-            const pending = this.queue.filter(item => item.status === 'pending');
-            const toProcess = pending.slice(0, maxParallel - this.activeTransfers);
+            // Get next pending item
+            const item = this.queue.find(item => item.status === 'pending');
             
-            if (toProcess.length === 0) {
-                // Wait for active transfers to complete
-                await new Promise(resolve => setTimeout(resolve, 100));
-                continue;
+            if (!item) {
+                break;
             }
             
-            // Start transfers
-            const promises = toProcess.map(item => this.processItem(item));
-            await Promise.allSettled(promises);
+            // Process this item and wait for completion
+            await this.processItem(item);
         }
         
         this.isRunning = false;

@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { FtpQueue } from '../ftp/FtpQueue';
 import { IgnoreManager } from '../config/IgnoreManager';
+import { ProfileManager } from '../config/ProfileManager';
 import { logger } from '../utils/logger';
 import { getWorkspaceRoot, localToRemotePath, getAllFiles, getFileStats } from '../utils/fileUtils';
 
@@ -15,19 +16,20 @@ export function registerUploadCommands(
     connectionManager: FtpConnectionManager,
     queue: FtpQueue,
     ignoreManager: IgnoreManager,
+    profileManager: ProfileManager,
     refreshExplorer: () => void
 ): void {
-    // Upload single file
+    // Upload file(s) - supports multi-selection
     context.subscriptions.push(
-        vscode.commands.registerCommand('freetp.uploadFile', async (uri?: vscode.Uri) => {
-            await uploadFile(connectionManager, queue, ignoreManager, uri, refreshExplorer);
+        vscode.commands.registerCommand('freetp.uploadFile', async (uri?: vscode.Uri, selectedItems?: any[]) => {
+            await uploadFiles(connectionManager, queue, ignoreManager, profileManager, uri, selectedItems, refreshExplorer);
         })
     );
 
-    // Upload folder
+    // Upload folder(s) - supports multi-selection
     context.subscriptions.push(
-        vscode.commands.registerCommand('freetp.uploadFolder', async (uri?: vscode.Uri) => {
-            await uploadFolder(connectionManager, queue, ignoreManager, uri, refreshExplorer);
+        vscode.commands.registerCommand('freetp.uploadFolder', async (uri?: vscode.Uri, selectedItems?: any[]) => {
+            await uploadFolders(connectionManager, queue, ignoreManager, profileManager, uri, selectedItems, refreshExplorer);
         })
     );
 
@@ -36,151 +38,144 @@ export function registerUploadCommands(
         vscode.workspace.onDidSaveTextDocument(async (document) => {
             const config = vscode.workspace.getConfiguration('freetp');
             if (config.get<boolean>('autoUploadOnSave', false) && connectionManager.isConnected) {
-                await uploadFile(connectionManager, queue, ignoreManager, document.uri, refreshExplorer, true);
+                await uploadSingleFile(connectionManager, queue, ignoreManager, profileManager, document.uri, refreshExplorer, true);
             }
         })
     );
 }
 
-async function uploadFile(
+/**
+ * Extract file path from various input types (Uri, SCM resource, etc.)
+ */
+function extractFilePath(item: any): string | null {
+    if (!item) return null;
+    
+    // SCM resource state
+    if (item.resourceUri) {
+        return item.resourceUri.fsPath;
+    }
+    // VS Code Uri
+    if (item instanceof vscode.Uri) {
+        return item.fsPath;
+    }
+    // Uri-like object
+    if (item.fsPath) {
+        return item.fsPath;
+    }
+    return null;
+}
+
+/**
+ * Check if item is a directory
+ */
+async function isDirectory(filePath: string): Promise<boolean> {
+    try {
+        const stats = await fs.promises.stat(filePath);
+        return stats.isDirectory();
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Upload multiple files (supports multi-selection)
+ */
+async function uploadFiles(
     connectionManager: FtpConnectionManager,
     queue: FtpQueue,
     ignoreManager: IgnoreManager,
-    uri?: vscode.Uri,
-    refreshExplorer?: () => void,
-    isAutoUpload = false
+    profileManager: ProfileManager,
+    uri?: vscode.Uri | any,
+    selectedItems?: any[],
+    refreshExplorer?: () => void
 ): Promise<void> {
     try {
-        // Get file path
-        let filePath: string;
-        
-        if (uri) {
-            filePath = uri.fsPath;
-        } else {
-            // Use active editor
+        // Check if connected
+        if (!connectionManager.isConnected) {
+            vscode.window.showWarningMessage('Not connected to FTP server');
+            return;
+        }
+
+        const workspaceRoot = getWorkspaceRoot();
+        if (!workspaceRoot) {
+            vscode.window.showErrorMessage('No workspace folder open');
+            return;
+        }
+
+        const profile = connectionManager.getProfile();
+        if (!profile) {
+            return;
+        }
+
+        // Collect all file paths from selection
+        let filePaths: string[] = [];
+
+        // Check for multi-selection (second argument contains all selected items)
+        if (selectedItems && Array.isArray(selectedItems) && selectedItems.length > 0) {
+            for (const item of selectedItems) {
+                const filePath = extractFilePath(item);
+                if (filePath) {
+                    // If it's a directory, get all files from it
+                    if (await isDirectory(filePath)) {
+                        const files = await getAllFiles(filePath);
+                        filePaths.push(...files);
+                    } else {
+                        filePaths.push(filePath);
+                    }
+                }
+            }
+        }
+        // Single selection or FTP Explorer
+        else if (uri) {
+            // FTP Explorer - show picker
+            if (uri.ftpItem) {
+                const files = await vscode.window.showOpenDialog({
+                    canSelectFiles: true,
+                    canSelectFolders: true,
+                    canSelectMany: true,
+                    title: 'Select files/folders to upload'
+                });
+                
+                if (!files || files.length === 0) {
+                    return;
+                }
+                
+                for (const file of files) {
+                    if (await isDirectory(file.fsPath)) {
+                        const allFiles = await getAllFiles(file.fsPath);
+                        filePaths.push(...allFiles);
+                    } else {
+                        filePaths.push(file.fsPath);
+                    }
+                }
+            } else {
+                const filePath = extractFilePath(uri);
+                if (filePath) {
+                    if (await isDirectory(filePath)) {
+                        filePaths = await getAllFiles(filePath);
+                    } else {
+                        filePaths.push(filePath);
+                    }
+                }
+            }
+        }
+        // No selection - use active editor
+        else {
             const activeEditor = vscode.window.activeTextEditor;
             if (!activeEditor) {
                 vscode.window.showWarningMessage('No file selected');
                 return;
             }
-            filePath = activeEditor.document.uri.fsPath;
+            filePaths.push(activeEditor.document.uri.fsPath);
         }
 
-        // Check if connected
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
+        if (filePaths.length === 0) {
+            vscode.window.showWarningMessage('No files to upload');
             return;
         }
 
-        // Check ignore patterns
-        const workspaceRoot = getWorkspaceRoot();
-        if (!workspaceRoot) {
-            vscode.window.showErrorMessage('No workspace folder open');
-            return;
-        }
-
-        const relativePath = path.relative(workspaceRoot, filePath);
-        if (ignoreManager.isIgnored(relativePath)) {
-            if (!isAutoUpload) {
-                vscode.window.showWarningMessage(`File is ignored: ${relativePath}`);
-            }
-            return;
-        }
-
-        // Get remote path
-        const profile = connectionManager.getProfile();
-        if (!profile) {
-            return;
-        }
-
-        const remotePath = localToRemotePath(filePath, workspaceRoot, profile.remotePath);
-
-        // Confirmation
-        const config = vscode.workspace.getConfiguration('freetp');
-        if (!isAutoUpload && config.get<boolean>('confirmBeforeUpload', true)) {
-            const confirm = await vscode.window.showInformationMessage(
-                `Upload ${path.basename(filePath)} to ${remotePath}?`,
-                'Upload',
-                'Cancel'
-            );
-            if (confirm !== 'Upload') {
-                return;
-            }
-        }
-
-        // Get file size
-        const stats = await getFileStats(filePath);
-        const size = stats?.size || 0;
-
-        // Add to queue
-        queue.addUpload(filePath, remotePath, size);
-        
-        if (!isAutoUpload) {
-            vscode.window.showInformationMessage(`Uploading: ${path.basename(filePath)}`);
-        }
-
-        logger.info(`Queued upload: ${filePath} -> ${remotePath}`);
-
-        // Refresh after upload completes
-        if (refreshExplorer) {
-            setTimeout(refreshExplorer, 1000);
-        }
-    } catch (error) {
-        logger.error('Upload failed', error as Error);
-        vscode.window.showErrorMessage(`Upload failed: ${(error as Error).message}`);
-    }
-}
-
-async function uploadFolder(
-    connectionManager: FtpConnectionManager,
-    queue: FtpQueue,
-    ignoreManager: IgnoreManager,
-    uri?: vscode.Uri,
-    refreshExplorer?: () => void
-): Promise<void> {
-    try {
-        // Get folder path
-        let folderPath: string;
-        
-        if (uri) {
-            folderPath = uri.fsPath;
-        } else {
-            // Show folder picker
-            const folders = await vscode.window.showOpenDialog({
-                canSelectFiles: false,
-                canSelectFolders: true,
-                canSelectMany: false,
-                title: 'Select folder to upload'
-            });
-            
-            if (!folders || folders.length === 0) {
-                return;
-            }
-            folderPath = folders[0].fsPath;
-        }
-
-        // Check if connected
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
-            return;
-        }
-
-        const workspaceRoot = getWorkspaceRoot();
-        if (!workspaceRoot) {
-            vscode.window.showErrorMessage('No workspace folder open');
-            return;
-        }
-
-        const profile = connectionManager.getProfile();
-        if (!profile) {
-            return;
-        }
-
-        // Get all files in folder
-        const allFiles = await getAllFiles(folderPath);
-        
         // Filter ignored files
-        const filesToUpload = allFiles.filter(file => {
+        const filesToUpload = filePaths.filter(file => {
             const relativePath = path.relative(workspaceRoot, file);
             return !ignoreManager.isIgnored(relativePath);
         });
@@ -193,21 +188,29 @@ async function uploadFolder(
         // Confirmation
         const config = vscode.workspace.getConfiguration('freetp');
         if (config.get<boolean>('confirmBeforeUpload', true)) {
+            const message = filesToUpload.length === 1
+                ? `Upload ${path.basename(filesToUpload[0])}?`
+                : `Upload ${filesToUpload.length} files?`;
+            
             const confirm = await vscode.window.showInformationMessage(
-                `Upload ${filesToUpload.length} files from ${path.basename(folderPath)}?`,
-                'Upload All',
+                message,
+                'Upload',
                 'Cancel'
             );
-            if (confirm !== 'Upload All') {
+            if (confirm !== 'Upload') {
                 return;
             }
         }
 
-        // Prepare upload items
+        // Prepare and queue uploads
         const uploadItems: { localPath: string; remotePath: string; size?: number }[] = [];
         
         for (const file of filesToUpload) {
-            const remotePath = localToRemotePath(file, workspaceRoot, profile.remotePath);
+            const relativePath = path.relative(workspaceRoot, file).replace(/\\/g, '/');
+            // Check if file is in a mapped folder — use that profile's remotePath instead
+            const mappedProfile = profileManager.getProfileForFolder(relativePath);
+            const useRemotePath = mappedProfile?.remotePath || profile.remotePath;
+            const remotePath = localToRemotePath(file, workspaceRoot, useRemotePath);
             const stats = await getFileStats(file);
             uploadItems.push({
                 localPath: file,
@@ -216,18 +219,84 @@ async function uploadFolder(
             });
         }
 
-        // Add all to queue
         queue.addUploads(uploadItems);
         
-        vscode.window.showInformationMessage(`Uploading ${uploadItems.length} files...`);
+        const message = uploadItems.length === 1
+            ? `Uploading: ${path.basename(uploadItems[0].localPath)}`
+            : `Uploading ${uploadItems.length} files...`;
+        vscode.window.showInformationMessage(message);
         logger.info(`Queued ${uploadItems.length} files for upload`);
 
-        // Refresh after uploads complete
         if (refreshExplorer) {
             setTimeout(refreshExplorer, 2000);
         }
     } catch (error) {
-        logger.error('Folder upload failed', error as Error);
+        logger.error('Upload failed', error as Error);
         vscode.window.showErrorMessage(`Upload failed: ${(error as Error).message}`);
     }
 }
+
+/**
+ * Upload single file (for auto-upload on save)
+ */
+async function uploadSingleFile(
+    connectionManager: FtpConnectionManager,
+    queue: FtpQueue,
+    ignoreManager: IgnoreManager,
+    profileManager: ProfileManager,
+    uri: vscode.Uri,
+    refreshExplorer?: () => void,
+    isAutoUpload = false
+): Promise<void> {
+    try {
+        if (!connectionManager.isConnected) {
+            return;
+        }
+
+        const workspaceRoot = getWorkspaceRoot();
+        if (!workspaceRoot) {
+            return;
+        }
+
+        const filePath = uri.fsPath;
+        const relativePath = path.relative(workspaceRoot, filePath);
+        
+        if (ignoreManager.isIgnored(relativePath)) {
+            return;
+        }
+
+        const profile = connectionManager.getProfile();
+        if (!profile) {
+            return;
+        }
+
+        const remotePath = localToRemotePath(filePath, workspaceRoot, profile.remotePath);
+        const stats = await getFileStats(filePath);
+        
+        queue.addUpload(filePath, remotePath, stats?.size || 0);
+        logger.info(`Auto-upload: ${filePath} -> ${remotePath}`);
+
+        if (refreshExplorer) {
+            setTimeout(refreshExplorer, 1000);
+        }
+    } catch (error) {
+        logger.error('Auto-upload failed', error as Error);
+    }
+}
+
+/**
+ * Upload folders (supports multi-selection)
+ */
+async function uploadFolders(
+    connectionManager: FtpConnectionManager,
+    queue: FtpQueue,
+    ignoreManager: IgnoreManager,
+    profileManager: ProfileManager,
+    uri?: vscode.Uri | any,
+    selectedItems?: any[],
+    refreshExplorer?: () => void
+): Promise<void> {
+    // Reuse uploadFiles which handles both files and folders
+    await uploadFiles(connectionManager, queue, ignoreManager, profileManager, uri, selectedItems, refreshExplorer);
+}
+

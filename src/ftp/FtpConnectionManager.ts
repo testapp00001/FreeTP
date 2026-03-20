@@ -15,6 +15,10 @@ export class FtpConnectionManager {
     private statusChangeEmitter = new vscode.EventEmitter<ConnectionStatus>();
     private reconnectAttempts = 0;
     private maxReconnectAttempts = 3;
+    
+    // Mutex lock for serializing FTP operations
+    private operationLock: Promise<void> = Promise.resolve();
+    private isOperationInProgress = false;
 
     public readonly onStatusChange = this.statusChangeEmitter.event;
 
@@ -165,31 +169,54 @@ export class FtpConnectionManager {
     }
 
     /**
-     * Execute operation with auto-reconnect
+     * Check if an operation is currently in progress
+     */
+    get isBusy(): boolean {
+        return this.isOperationInProgress;
+    }
+
+    /**
+     * Execute operation with mutex lock and auto-reconnect
+     * This ensures only one FTP operation runs at a time
      */
     async withConnection<T>(operation: (client: FtpClient) => Promise<T>): Promise<T> {
-        if (!this.isConnected) {
-            if (this.currentProfile) {
-                const reconnected = await this.reconnect();
-                if (!reconnected) {
-                    throw new Error('Not connected to FTP server');
-                }
-            } else {
-                throw new Error('Not connected to FTP server');
-            }
-        }
+        // Wait for any pending operation to complete
+        await this.operationLock;
+        
+        // Create a new lock for this operation
+        let releaseLock: () => void;
+        this.operationLock = new Promise<void>(resolve => {
+            releaseLock = resolve;
+        });
+        this.isOperationInProgress = true;
         
         try {
-            return await operation(this.client);
-        } catch (error) {
-            // Try to reconnect once on failure
-            if (this.currentProfile) {
-                const reconnected = await this.reconnect();
-                if (reconnected) {
-                    return await operation(this.client);
+            if (!this.isConnected) {
+                if (this.currentProfile) {
+                    const reconnected = await this.reconnect();
+                    if (!reconnected) {
+                        throw new Error('Not connected to FTP server');
+                    }
+                } else {
+                    throw new Error('Not connected to FTP server');
                 }
             }
-            throw error;
+            
+            try {
+                return await operation(this.client);
+            } catch (error) {
+                // Try to reconnect once on failure
+                if (this.currentProfile && (error as Error).message?.includes('closed')) {
+                    const reconnected = await this.reconnect();
+                    if (reconnected) {
+                        return await operation(this.client);
+                    }
+                }
+                throw error;
+            }
+        } finally {
+            this.isOperationInProgress = false;
+            releaseLock!();
         }
     }
 
