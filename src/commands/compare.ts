@@ -5,63 +5,73 @@ import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { FtpFileItem } from '../types';
 import { logger } from '../utils/logger';
 import { getWorkspaceRoot, remoteToLocalPath, ensureDir, getTempFilePath } from '../utils/fileUtils';
+import { ProfileManager } from '../config/ProfileManager';
 
 /**
  * Register compare commands
  */
 export function registerCompareCommands(
     context: vscode.ExtensionContext,
-    connectionManager: FtpConnectionManager
+    connectionManager: FtpConnectionManager,
+    profileManager: ProfileManager
 ): void {
     // Compare file with remote
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.compareFile', async (uri?: vscode.Uri | any) => {
-            await compareFileCommand(connectionManager, uri);
+            await compareFileCommand(connectionManager, profileManager, uri);
         })
     );
 }
 
 async function compareFileCommand(
     connectionManager: FtpConnectionManager,
+    profileManager: ProfileManager,
     uri?: vscode.Uri | any
 ): Promise<void> {
     try {
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
-            return;
-        }
-
         const workspaceRoot = getWorkspaceRoot();
         if (!workspaceRoot) {
             vscode.window.showErrorMessage('No workspace folder open');
             return;
         }
 
-        const profile = connectionManager.getProfile();
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
         if (!profile) {
+            vscode.window.showWarningMessage('No active FTP profile. Connect to a server first.');
             return;
         }
 
         let localPath: string;
         let remotePath: string;
+        let targetProfile = profile;
 
         // Check if called from FTP Explorer (with FtpFileItem)
         if (uri && uri.ftpItem) {
             const ftpItem: FtpFileItem = uri.ftpItem;
             remotePath = ftpItem.path;
-            localPath = remoteToLocalPath(ftpItem.path, workspaceRoot, profile.remotePath);
+            localPath = profileManager.resolveLocalPath(ftpItem.path, profile);
+            
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            if (mapping) {
+                targetProfile = mapping.profile;
+            }
         } 
         // Called from SCM (Source Control) context menu
         else if (uri && uri.resourceUri) {
             localPath = uri.resourceUri.fsPath;
-            const relativePath = path.relative(workspaceRoot, localPath);
-            remotePath = path.posix.join(profile.remotePath, relativePath.replace(/\\/g, '/'));
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            targetProfile = mapping?.profile || profile;
+            remotePath = profileManager.resolveRemotePath(localPath, profile);
         }
         // Called from local file explorer or editor
         else if (uri instanceof vscode.Uri) {
             localPath = uri.fsPath;
-            const relativePath = path.relative(workspaceRoot, localPath);
-            remotePath = path.posix.join(profile.remotePath, relativePath.replace(/\\/g, '/'));
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            targetProfile = mapping?.profile || profile;
+            remotePath = profileManager.resolveRemotePath(localPath, profile);
         }
         // Use active editor
         else {
@@ -71,8 +81,10 @@ async function compareFileCommand(
                 return;
             }
             localPath = activeEditor.document.uri.fsPath;
-            const relativePath = path.relative(workspaceRoot, localPath);
-            remotePath = path.posix.join(profile.remotePath, relativePath.replace(/\\/g, '/'));
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            targetProfile = mapping?.profile || profile;
+            remotePath = profileManager.resolveRemotePath(localPath, profile);
         }
 
         // Check if local file exists
@@ -86,7 +98,7 @@ async function compareFileCommand(
         try {
             await connectionManager.withConnection(async (client) => {
                 await client.downloadFile(remotePath, tempPath);
-            });
+            }, targetProfile);
         } catch (error) {
             remoteExists = false;
             logger.warn(`Remote file not found: ${remotePath}`);

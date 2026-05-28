@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { FtpQueue } from '../ftp/FtpQueue';
 import { IgnoreManager } from '../config/IgnoreManager';
-import { SyncItem, FtpFileItem } from '../types';
+import { SyncItem, FtpFileItem, FtpProfile } from '../types';
 import { logger } from '../utils/logger';
 import { 
     getWorkspaceRoot, 
@@ -14,6 +14,7 @@ import {
     getFileStats,
     ensureDir
 } from '../utils/fileUtils';
+import { ProfileManager } from '../config/ProfileManager';
 
 /**
  * Register sync commands
@@ -23,26 +24,27 @@ export function registerSyncCommands(
     connectionManager: FtpConnectionManager,
     queue: FtpQueue,
     ignoreManager: IgnoreManager,
+    profileManager: ProfileManager,
     refreshExplorer: () => void
 ): void {
     // Preview sync changes
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.previewSync', async () => {
-            await previewSyncCommand(connectionManager, ignoreManager);
+            await previewSyncCommand(connectionManager, ignoreManager, profileManager);
         })
     );
 
     // Sync local to remote
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.syncLocalToRemote', async () => {
-            await syncLocalToRemote(connectionManager, queue, ignoreManager, refreshExplorer);
+            await syncLocalToRemote(connectionManager, queue, ignoreManager, profileManager, refreshExplorer);
         })
     );
 
     // Sync remote to local
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.syncRemoteToLocal', async () => {
-            await syncRemoteToLocal(connectionManager, queue, ignoreManager);
+            await syncRemoteToLocal(connectionManager, queue, ignoreManager, profileManager);
         })
     );
 }
@@ -52,7 +54,8 @@ export function registerSyncCommands(
  */
 async function compareFolders(
     connectionManager: FtpConnectionManager,
-    ignoreManager: IgnoreManager
+    ignoreManager: IgnoreManager,
+    profileManager: ProfileManager
 ): Promise<SyncItem[]> {
     const workspaceRoot = getWorkspaceRoot();
     if (!workspaceRoot) {
@@ -82,7 +85,7 @@ async function compareFolders(
     // Build remote file map
     const remoteFileMap = new Map<string, FtpFileItem>();
     for (const file of remoteFiles) {
-        const localEquivalent = remoteToLocalPath(file.path, workspaceRoot, profile.remotePath);
+        const localEquivalent = profileManager.resolveLocalPath(file.path, profile);
         const relativePath = path.relative(workspaceRoot, localEquivalent);
         remoteFileMap.set(relativePath.replace(/\\/g, '/'), file);
     }
@@ -90,7 +93,7 @@ async function compareFolders(
     // Compare local files with remote
     for (const localFile of filteredLocalFiles) {
         const relativePath = path.relative(workspaceRoot, localFile).replace(/\\/g, '/');
-        const remotePath = localToRemotePath(localFile, workspaceRoot, profile.remotePath);
+        const remotePath = profileManager.resolveRemotePath(localFile, profile);
         const remoteFile = remoteFileMap.get(relativePath);
 
         processedRemotePaths.add(relativePath);
@@ -163,7 +166,8 @@ async function compareFolders(
 
 async function previewSyncCommand(
     connectionManager: FtpConnectionManager,
-    ignoreManager: IgnoreManager
+    ignoreManager: IgnoreManager,
+    profileManager: ProfileManager
 ): Promise<void> {
     try {
         if (!connectionManager.isConnected) {
@@ -176,7 +180,7 @@ async function previewSyncCommand(
             title: 'FreeTP: Comparing files...',
             cancellable: false
         }, async () => {
-            const syncItems = await compareFolders(connectionManager, ignoreManager);
+            const syncItems = await compareFolders(connectionManager, ignoreManager, profileManager);
 
             if (syncItems.length === 0) {
                 vscode.window.showInformationMessage('FreeTP: All files are in sync!');
@@ -218,21 +222,18 @@ async function syncLocalToRemote(
     connectionManager: FtpConnectionManager,
     queue: FtpQueue,
     ignoreManager: IgnoreManager,
+    profileManager: ProfileManager,
     refreshExplorer: () => void
 ): Promise<void> {
     try {
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
+        if (!profile) {
+            vscode.window.showWarningMessage('No active FTP profile. Connect to a server first.');
             return;
         }
 
         const workspaceRoot = getWorkspaceRoot();
         if (!workspaceRoot) {
-            return;
-        }
-
-        const profile = connectionManager.getProfile();
-        if (!profile) {
             return;
         }
 
@@ -267,15 +268,20 @@ async function syncLocalToRemote(
             }
 
             // Prepare upload items
-            const uploadItems: { localPath: string; remotePath: string; size?: number }[] = [];
+            const uploadItems: { localPath: string; remotePath: string; size?: number; profile?: FtpProfile }[] = [];
             
             for (const file of filesToUpload) {
-                const remotePath = localToRemotePath(file, workspaceRoot, profile.remotePath);
+                const relativePath = path.relative(workspaceRoot, file).replace(/\\/g, '/');
+                const mapping = profileManager.getProfileForFolder(relativePath);
+                const targetProfile = mapping?.profile || profile;
+
+                const remotePath = profileManager.resolveRemotePath(file, profile);
                 const stats = await getFileStats(file);
                 uploadItems.push({
                     localPath: file,
                     remotePath,
-                    size: stats?.size || 0
+                    size: stats?.size || 0,
+                    profile: targetProfile
                 });
             }
 
@@ -298,21 +304,18 @@ async function syncLocalToRemote(
 async function syncRemoteToLocal(
     connectionManager: FtpConnectionManager,
     queue: FtpQueue,
-    ignoreManager: IgnoreManager
+    ignoreManager: IgnoreManager,
+    profileManager: ProfileManager
 ): Promise<void> {
     try {
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
+        if (!profile) {
+            vscode.window.showWarningMessage('No active FTP profile. Connect to a server first.');
             return;
         }
 
         const workspaceRoot = getWorkspaceRoot();
         if (!workspaceRoot) {
-            return;
-        }
-
-        const profile = connectionManager.getProfile();
-        if (!profile) {
             return;
         }
 
@@ -331,7 +334,7 @@ async function syncRemoteToLocal(
 
             // Filter ignored files
             const filesToDownload = remoteFiles.filter(file => {
-                const localPath = remoteToLocalPath(file.path, workspaceRoot, profile.remotePath);
+                const localPath = profileManager.resolveLocalPath(file.path, profile);
                 const relativePath = path.relative(workspaceRoot, localPath);
                 return !ignoreManager.isIgnored(relativePath);
             });
@@ -348,11 +351,19 @@ async function syncRemoteToLocal(
             }
 
             // Prepare download items
-            const downloadItems = filesToDownload.map(file => ({
-                remotePath: file.path,
-                localPath: remoteToLocalPath(file.path, workspaceRoot, profile.remotePath),
-                size: file.size
-            }));
+            const downloadItems = filesToDownload.map(file => {
+                const targetLocal = profileManager.resolveLocalPath(file.path, profile);
+                const targetRelative = path.relative(workspaceRoot, targetLocal).replace(/\\/g, '/');
+                const mapping = profileManager.getProfileForFolder(targetRelative);
+                const targetProfile = mapping?.profile || profile;
+
+                return {
+                    remotePath: file.path,
+                    localPath: targetLocal,
+                    size: file.size,
+                    profile: targetProfile
+                };
+            });
 
             // Ensure directories exist
             for (const item of downloadItems) {

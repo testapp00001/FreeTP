@@ -7,6 +7,7 @@ import { IgnoreManager } from '../config/IgnoreManager';
 import { ProfileManager } from '../config/ProfileManager';
 import { logger } from '../utils/logger';
 import { getWorkspaceRoot, localToRemotePath, getAllFiles, getFileStats } from '../utils/fileUtils';
+import { FtpProfile } from '../types';
 
 /**
  * Register upload commands
@@ -37,8 +38,11 @@ export function registerUploadCommands(
     context.subscriptions.push(
         vscode.workspace.onDidSaveTextDocument(async (document) => {
             const config = vscode.workspace.getConfiguration('freetp');
-            if (config.get<boolean>('autoUploadOnSave', false) && connectionManager.isConnected) {
-                await uploadSingleFile(connectionManager, queue, ignoreManager, profileManager, document.uri, refreshExplorer, true);
+            if (config.get<boolean>('autoUploadOnSave', false)) {
+                const hasActiveProfile = connectionManager.isConnected || connectionManager.getLastConnectedProfile();
+                if (hasActiveProfile) {
+                    await uploadSingleFile(connectionManager, queue, ignoreManager, profileManager, document.uri, refreshExplorer, true);
+                }
             }
         })
     );
@@ -90,20 +94,16 @@ async function uploadFiles(
     refreshExplorer?: () => void
 ): Promise<void> {
     try {
-        // Check if connected
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
+        // Resolve profile
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
+        if (!profile) {
+            vscode.window.showWarningMessage('No active FTP profile selected. Connect to a server first.');
             return;
         }
 
         const workspaceRoot = getWorkspaceRoot();
         if (!workspaceRoot) {
             vscode.window.showErrorMessage('No workspace folder open');
-            return;
-        }
-
-        const profile = connectionManager.getProfile();
-        if (!profile) {
             return;
         }
 
@@ -203,19 +203,20 @@ async function uploadFiles(
         }
 
         // Prepare and queue uploads
-        const uploadItems: { localPath: string; remotePath: string; size?: number }[] = [];
+        const uploadItems: { localPath: string; remotePath: string; size?: number; profile?: FtpProfile }[] = [];
         
         for (const file of filesToUpload) {
             const relativePath = path.relative(workspaceRoot, file).replace(/\\/g, '/');
-            // Check if file is in a mapped folder — use that profile's remotePath instead
-            const mappedProfile = profileManager.getProfileForFolder(relativePath);
-            const useRemotePath = mappedProfile?.remotePath || profile.remotePath;
-            const remotePath = localToRemotePath(file, workspaceRoot, useRemotePath);
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            const targetProfile = mapping?.profile || profile;
+
+            const remotePath = profileManager.resolveRemotePath(file, profile);
             const stats = await getFileStats(file);
             uploadItems.push({
                 localPath: file,
                 remotePath,
-                size: stats?.size || 0
+                size: stats?.size || 0,
+                profile: targetProfile
             });
         }
 
@@ -249,10 +250,6 @@ async function uploadSingleFile(
     isAutoUpload = false
 ): Promise<void> {
     try {
-        if (!connectionManager.isConnected) {
-            return;
-        }
-
         const workspaceRoot = getWorkspaceRoot();
         if (!workspaceRoot) {
             return;
@@ -265,15 +262,19 @@ async function uploadSingleFile(
             return;
         }
 
-        const profile = connectionManager.getProfile();
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
         if (!profile) {
             return;
         }
 
-        const remotePath = localToRemotePath(filePath, workspaceRoot, profile.remotePath);
+        const relativePathNormalized = relativePath.replace(/\\/g, '/');
+        const mapping = profileManager.getProfileForFolder(relativePathNormalized);
+        const targetProfile = mapping?.profile || profile;
+
+        const remotePath = profileManager.resolveRemotePath(filePath, profile);
         const stats = await getFileStats(filePath);
         
-        queue.addUpload(filePath, remotePath, stats?.size || 0);
+        queue.addUpload(filePath, remotePath, stats?.size || 0, targetProfile);
         logger.info(`Auto-upload: ${filePath} -> ${remotePath}`);
 
         if (refreshExplorer) {

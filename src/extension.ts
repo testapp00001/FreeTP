@@ -72,9 +72,9 @@ export async function activate(context: vscode.ExtensionContext) {
         // Register all commands
         registerConnectCommands(context, connectionManager, profileManager, refreshExplorer);
         registerUploadCommands(context, connectionManager, queue, ignoreManager, profileManager, refreshExplorer);
-        registerDownloadCommands(context, connectionManager, queue);
-        registerSyncCommands(context, connectionManager, queue, ignoreManager, refreshExplorer);
-        registerCompareCommands(context, connectionManager);
+        registerDownloadCommands(context, connectionManager, queue, profileManager);
+        registerSyncCommands(context, connectionManager, queue, ignoreManager, profileManager, refreshExplorer);
+        registerCompareCommands(context, connectionManager, profileManager);
         registerFileCommands(context, connectionManager, refreshExplorer);
         registerQueueCommands(context, queue);
 

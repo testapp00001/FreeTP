@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { FtpClient } from './FtpClient';
 import { FtpProfile, ConnectionStatus } from '../types';
 import { logger } from '../utils/logger';
+import { clearTimeout } from 'node:timers';
+import { setTimeout } from 'node:timers/promises';
 
 /**
  * Manages FTP connections and credentials
@@ -11,6 +13,8 @@ export class FtpConnectionManager {
     private client: FtpClient;
     private context: vscode.ExtensionContext;
     private currentProfile: FtpProfile | null = null;
+    private lastConnectedProfile: FtpProfile | null = null;
+    private inactivityTimeout: any = null;
     private _status: ConnectionStatus = 'disconnected';
     private statusChangeEmitter = new vscode.EventEmitter<ConnectionStatus>();
     private reconnectAttempts = 0;
@@ -51,6 +55,10 @@ export class FtpConnectionManager {
 
     getProfile(): FtpProfile | null {
         return this.currentProfile;
+    }
+
+    getLastConnectedProfile(): FtpProfile | null {
+        return this.lastConnectedProfile;
     }
 
     /**
@@ -111,8 +119,10 @@ export class FtpConnectionManager {
             
             await this.client.connect(profile, pwd);
             this.currentProfile = profile;
+            this.lastConnectedProfile = profile;
             this.reconnectAttempts = 0;
             this.setStatus('connected');
+            this.resetInactivityTimer();
             
             // Set context for menu visibility
             await vscode.commands.executeCommand('setContext', 'freetp.connected', true);
@@ -133,6 +143,10 @@ export class FtpConnectionManager {
      */
     async disconnect(): Promise<void> {
         try {
+            if (this.inactivityTimeout) {
+                global.clearTimeout(this.inactivityTimeout);
+                this.inactivityTimeout = null;
+            }
             await this.client.disconnect();
             this.currentProfile = null;
             this.setStatus('disconnected');
@@ -151,8 +165,9 @@ export class FtpConnectionManager {
     async reconnect(): Promise<boolean> {
         const config = vscode.workspace.getConfiguration('freetp');
         const autoReconnect = config.get<boolean>('autoReconnect', true);
+        const profileToReconnect = this.currentProfile || this.lastConnectedProfile;
         
-        if (!autoReconnect || !this.currentProfile) {
+        if (!autoReconnect || !profileToReconnect) {
             return false;
         }
         
@@ -163,9 +178,9 @@ export class FtpConnectionManager {
         }
         
         this.reconnectAttempts++;
-        logger.info(`Reconnect attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts}`);
+        logger.info(`Reconnect attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts} to "${profileToReconnect.name}"`);
         
-        return await this.connect(this.currentProfile);
+        return await this.connect(profileToReconnect);
     }
 
     /**
@@ -176,10 +191,31 @@ export class FtpConnectionManager {
     }
 
     /**
-     * Execute operation with mutex lock and auto-reconnect
-     * This ensures only one FTP operation runs at a time
+     * Reset inactivity timer for auto-disconnection
      */
-    async withConnection<T>(operation: (client: FtpClient) => Promise<T>): Promise<T> {
+    private resetInactivityTimer(): void {
+        if (this.inactivityTimeout) {
+            global.clearTimeout(this.inactivityTimeout);
+            this.inactivityTimeout = null;
+        }
+
+        const config = vscode.workspace.getConfiguration('freetp');
+        const minutes = config.get<number>('autoDisconnectInterval', 3);
+        
+        if (minutes > 0 && this.isConnected) {
+            this.inactivityTimeout = global.setTimeout(() => {
+                logger.info(`Inactivity timeout reached (${minutes}m). Disconnecting...`);
+                this.disconnect();
+            }, minutes * 60 * 1000);
+        }
+    }
+
+    /**
+     * Execute operation with mutex lock and auto-reconnect/auto-switching.
+     * This ensures only one FTP operation runs at a time and automatically
+     * routes requests to the correct active profile.
+     */
+    async withConnection<T>(operation: (client: FtpClient) => Promise<T>, targetProfile?: FtpProfile): Promise<T> {
         // Wait for any pending operation to complete
         await this.operationLock;
         
@@ -191,25 +227,41 @@ export class FtpConnectionManager {
         this.isOperationInProgress = true;
         
         try {
-            if (!this.isConnected) {
-                if (this.currentProfile) {
-                    const reconnected = await this.reconnect();
-                    if (!reconnected) {
-                        throw new Error('Not connected to FTP server');
-                    }
-                } else {
-                    throw new Error('Not connected to FTP server');
+            const profileToUse = targetProfile || this.currentProfile || this.lastConnectedProfile;
+            
+            if (!profileToUse) {
+                throw new Error('Not connected to FTP server (no profile active)');
+            }
+
+            // Check if we need to establish a new connection or switch profiles
+            if (!this.isConnected || this.currentProfile?.name !== profileToUse.name) {
+                // If switching profiles, disconnect first
+                if (this.isConnected && this.currentProfile?.name !== profileToUse.name) {
+                    logger.info(`Switching FTP connection from "${this.currentProfile?.name}" to "${profileToUse.name}"`);
+                    await this.client.disconnect();
+                    this.currentProfile = null;
+                    this.setStatus('disconnected');
+                }
+                
+                logger.info(`Establishing FTP connection to profile "${profileToUse.name}"...`);
+                const connected = await this.connect(profileToUse);
+                if (!connected) {
+                    throw new Error(`Failed to connect to FTP server with profile "${profileToUse.name}"`);
                 }
             }
             
             try {
-                return await operation(this.client);
+                const result = await operation(this.client);
+                this.resetInactivityTimer();
+                return result;
             } catch (error) {
                 // Try to reconnect once on failure
-                if (this.currentProfile && (error as Error).message?.includes('closed')) {
+                if (profileToUse && (error as Error).message?.includes('closed')) {
                     const reconnected = await this.reconnect();
                     if (reconnected) {
-                        return await operation(this.client);
+                        const result = await operation(this.client);
+                        this.resetInactivityTimer();
+                        return result;
                     }
                 }
                 throw error;
@@ -226,6 +278,9 @@ export class FtpConnectionManager {
     }
 
     dispose(): void {
+        if (this.inactivityTimeout) {
+            global.clearTimeout(this.inactivityTimeout);
+        }
         this.client.disconnect();
         this.statusChangeEmitter.dispose();
     }

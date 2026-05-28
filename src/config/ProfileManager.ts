@@ -326,7 +326,7 @@ export class ProfileManager {
     /**
      * Get profile for a specific folder path based on folder mappings
      */
-    getProfileForFolder(relativePath: string): FtpProfile | undefined {
+    getProfileForFolder(relativePath: string): { profile: FtpProfile; folder: string } | undefined {
         if (!this.config?.folderMappings) {
             return undefined;
         }
@@ -338,17 +338,84 @@ export class ProfileManager {
         let bestProfileName = '';
 
         for (const [folder, profileName] of Object.entries(this.config.folderMappings)) {
-            if (normalized.startsWith(folder) && folder.length > bestMatch.length) {
+            const isMatch = normalized === folder || normalized.startsWith(folder + '/');
+            if (isMatch && folder.length > bestMatch.length) {
                 bestMatch = folder;
                 bestProfileName = profileName;
             }
         }
 
         if (bestProfileName) {
-            return this.getProfile(bestProfileName);
+            const profile = this.getProfile(bestProfileName);
+            if (profile) {
+                return { profile, folder: bestMatch };
+            }
         }
 
         return undefined;
+    }
+
+    /**
+     * Resolve the remote path for a given local file/folder path, taking folder mappings into account.
+     */
+    resolveRemotePath(localPath: string, activeProfile: FtpProfile): string {
+        const workspaceRoot = getWorkspaceRoot();
+        if (!workspaceRoot) {
+            return activeProfile.remotePath;
+        }
+
+        const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+        
+        // Find if this path matches a folder mapping
+        const mapping = this.getProfileForFolder(relativePath);
+        if (mapping) {
+            // It matches a folder mapping!
+            // Calculate path of localPath relative to the mapped folder
+            const mappedFolderFullPath = path.join(workspaceRoot, mapping.folder);
+            const relativeToMappedFolder = path.relative(mappedFolderFullPath, localPath).replace(/\\/g, '/');
+            return path.posix.join(mapping.profile.remotePath, relativeToMappedFolder);
+        }
+
+        // Default: relative to workspace root and active profile remote path
+        return path.posix.join(activeProfile.remotePath, relativePath);
+    }
+
+    /**
+     * Resolve the local path for a given remote file/folder path, taking folder mappings into account.
+     */
+    resolveLocalPath(remoteFilePath: string, activeProfile: FtpProfile): string {
+        const workspaceRoot = getWorkspaceRoot();
+        if (!workspaceRoot) {
+            return '';
+        }
+
+        // Check if there are folder mappings
+        if (this.config?.folderMappings) {
+            for (const [folder, profileName] of Object.entries(this.config.folderMappings)) {
+                const profile = this.getProfile(profileName);
+                if (profile && profile.remotePath) {
+                    const mappedRemote = profile.remotePath;
+                    // If the remote file starts with the mapped remote path
+                    if (remoteFilePath === mappedRemote || remoteFilePath.startsWith(mappedRemote + '/')) {
+                        let relativePath = remoteFilePath.substring(mappedRemote.length);
+                        if (relativePath.startsWith('/')) {
+                            relativePath = relativePath.substring(1);
+                        }
+                        return path.join(workspaceRoot, folder, relativePath);
+                    }
+                }
+            }
+        }
+
+        // Default: relative to active profile remote path
+        let relativePath = remoteFilePath;
+        if (remoteFilePath.startsWith(activeProfile.remotePath)) {
+            relativePath = remoteFilePath.substring(activeProfile.remotePath.length);
+        }
+        if (relativePath.startsWith('/')) {
+            relativePath = relativePath.substring(1);
+        }
+        return path.join(workspaceRoot, relativePath);
     }
 
     /**

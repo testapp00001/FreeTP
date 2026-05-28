@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { FtpClient } from './FtpClient';
 import { FtpConnectionManager } from './FtpConnectionManager';
-import { TransferItem, TransferHistoryItem } from '../types';
+import { TransferItem, TransferHistoryItem, FtpProfile } from '../types';
 import { logger } from '../utils/logger';
 import { generateId, formatFileSize, formatDuration } from '../utils/fileUtils';
 
@@ -45,7 +45,7 @@ export class FtpQueue {
     /**
      * Add upload to queue
      */
-    addUpload(localPath: string, remotePath: string, size: number = 0): TransferItem {
+    addUpload(localPath: string, remotePath: string, size: number = 0, profile?: FtpProfile): TransferItem {
         const item: TransferItem = {
             id: generateId(),
             type: 'upload',
@@ -56,6 +56,7 @@ export class FtpQueue {
             size,
             transferredBytes: 0,
             retryCount: 0,
+            profile,
         };
         
         this.queue.push(item);
@@ -69,7 +70,7 @@ export class FtpQueue {
     /**
      * Add download to queue
      */
-    addDownload(remotePath: string, localPath: string, size: number = 0): TransferItem {
+    addDownload(remotePath: string, localPath: string, size: number = 0, profile?: FtpProfile): TransferItem {
         const item: TransferItem = {
             id: generateId(),
             type: 'download',
@@ -80,6 +81,7 @@ export class FtpQueue {
             size,
             transferredBytes: 0,
             retryCount: 0,
+            profile,
         };
         
         this.queue.push(item);
@@ -93,7 +95,7 @@ export class FtpQueue {
     /**
      * Add multiple uploads
      */
-    addUploads(items: { localPath: string; remotePath: string; size?: number }[]): TransferItem[] {
+    addUploads(items: { localPath: string; remotePath: string; size?: number; profile?: FtpProfile }[]): TransferItem[] {
         const transfers: TransferItem[] = items.map(item => ({
             id: generateId(),
             type: 'upload' as const,
@@ -104,6 +106,7 @@ export class FtpQueue {
             size: item.size || 0,
             transferredBytes: 0,
             retryCount: 0,
+            profile: item.profile,
         }));
         
         this.queue.push(...transfers);
@@ -117,7 +120,7 @@ export class FtpQueue {
     /**
      * Add multiple downloads
      */
-    addDownloads(items: { remotePath: string; localPath: string; size?: number }[]): TransferItem[] {
+    addDownloads(items: { remotePath: string; localPath: string; size?: number; profile?: FtpProfile }[]): TransferItem[] {
         const transfers: TransferItem[] = items.map(item => ({
             id: generateId(),
             type: 'download' as const,
@@ -128,6 +131,7 @@ export class FtpQueue {
             size: item.size || 0,
             transferredBytes: 0,
             retryCount: 0,
+            profile: item.profile,
         }));
         
         this.queue.push(...transfers);
@@ -218,7 +222,7 @@ export class FtpQueue {
                         }
                     );
                 }
-            });
+            }, item.profile);
             
             item.status = 'completed';
             item.progress = 100;

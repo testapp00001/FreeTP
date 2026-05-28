@@ -5,6 +5,7 @@ import { FtpQueue } from '../ftp/FtpQueue';
 import { FtpFileItem } from '../types';
 import { logger } from '../utils/logger';
 import { getWorkspaceRoot, remoteToLocalPath, ensureDir } from '../utils/fileUtils';
+import { ProfileManager } from '../config/ProfileManager';
 
 /**
  * Register download commands
@@ -12,19 +13,20 @@ import { getWorkspaceRoot, remoteToLocalPath, ensureDir } from '../utils/fileUti
 export function registerDownloadCommands(
     context: vscode.ExtensionContext,
     connectionManager: FtpConnectionManager,
-    queue: FtpQueue
+    queue: FtpQueue,
+    profileManager: ProfileManager
 ): void {
     // Download single file
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.downloadFile', async (item?: any) => {
-            await downloadFile(connectionManager, queue, item);
+            await downloadFile(connectionManager, queue, profileManager, item);
         })
     );
 
     // Download folder
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.downloadFolder', async (item?: any) => {
-            await downloadFolder(connectionManager, queue, item);
+            await downloadFolder(connectionManager, queue, profileManager, item);
         })
     );
 
@@ -39,22 +41,19 @@ export function registerDownloadCommands(
 async function downloadFile(
     connectionManager: FtpConnectionManager,
     queue: FtpQueue,
+    profileManager: ProfileManager,
     item?: any
 ): Promise<void> {
     try {
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
+        if (!profile) {
+            vscode.window.showWarningMessage('No active FTP profile. Connect to a server first.');
             return;
         }
 
         const workspaceRoot = getWorkspaceRoot();
         if (!workspaceRoot) {
             vscode.window.showErrorMessage('No workspace folder open');
-            return;
-        }
-
-        const profile = connectionManager.getProfile();
-        if (!profile) {
             return;
         }
 
@@ -84,7 +83,7 @@ async function downloadFile(
         }
 
         // Calculate local path
-        const localPath = remoteToLocalPath(ftpItem.path, workspaceRoot, profile.remotePath);
+        const localPath = profileManager.resolveLocalPath(ftpItem.path, profile);
 
         // Confirmation
         const config = vscode.workspace.getConfiguration('freetp');
@@ -103,7 +102,7 @@ async function downloadFile(
         await ensureDir(path.dirname(localPath));
 
         // Add to queue
-        queue.addDownload(ftpItem.path, localPath, ftpItem.size);
+        queue.addDownload(ftpItem.path, localPath, ftpItem.size, profile);
         
         vscode.window.showInformationMessage(`Downloading: ${ftpItem.name}`);
         logger.info(`Queued download: ${ftpItem.path} -> ${localPath}`);
@@ -117,22 +116,19 @@ async function downloadFile(
 async function downloadFolder(
     connectionManager: FtpConnectionManager,
     queue: FtpQueue,
+    profileManager: ProfileManager,
     item?: any
 ): Promise<void> {
     try {
-        if (!connectionManager.isConnected) {
-            vscode.window.showWarningMessage('Not connected to FTP server');
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
+        if (!profile) {
+            vscode.window.showWarningMessage('No active FTP profile. Connect to a server first.');
             return;
         }
 
         const workspaceRoot = getWorkspaceRoot();
         if (!workspaceRoot) {
             vscode.window.showErrorMessage('No workspace folder open');
-            return;
-        }
-
-        const profile = connectionManager.getProfile();
-        if (!profile) {
             return;
         }
 
@@ -178,8 +174,9 @@ async function downloadFolder(
         // Prepare download items
         const downloadItems = files.map(file => ({
             remotePath: file.path,
-            localPath: remoteToLocalPath(file.path, workspaceRoot, profile.remotePath),
-            size: file.size
+            localPath: profileManager.resolveLocalPath(file.path, profile),
+            size: file.size,
+            profile: profile
         }));
 
         // Ensure directories exist

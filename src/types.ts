@@ -41,6 +41,7 @@ export interface TransferItem {
     endTime?: Date;
     error?: string;
     retryCount: number;
+    profile?: FtpProfile;
 }
 
 /**
