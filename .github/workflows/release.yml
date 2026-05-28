@@ -1,0 +1,58 @@
+name: Publish Extension Release
+
+on:
+  push:
+    tags:
+      - 'v*' # Triggers the workflow when you push a tag starting with 'v' (e.g., v1.0.1)
+
+permissions:
+  contents: write # Required to allow the runner to create releases and upload files
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Compile Extension
+        run: npm run compile
+
+      - name: Package VS Code Extension (Create VSIX)
+        run: npx @vscode/vsce package
+
+      - name: Get Version from Git Tag
+        id: get_version
+        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+        shell: bash
+
+      - name: Create GitHub Release and Upload VSIX
+        uses: softprops/action-gh-release@v2
+        with:
+          files: "*.vsix"
+          name: FreeTP Release v${{ steps.get_version.outputs.VERSION }}
+          generate_release_notes: true
+          body: |
+            ## FreeTP v${{ steps.get_version.outputs.VERSION }}
+            
+            This is an automated release for FreeTP.
+            
+            ### How to Install:
+            1. Download the `freetp-${{ steps.get_version.outputs.VERSION }}.vsix` file from the assets list below.
+            2. Open VS Code.
+            3. Open the Extensions View (`Ctrl+Shift+X` / `Cmd+Shift+X`).
+            4. Click the `...` menu in the top-right corner of the Extensions panel.
+            5. Select **Install from VSIX...** and choose the downloaded file.
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

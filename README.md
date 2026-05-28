@@ -1,123 +1,104 @@
 # FreeTP
 
-A powerful FTP extension for VS Code - Connect, sync, compare, and transfer files with ease.
+A powerful FTP/FTPS extension for VS Code - Connect, sync, compare, and transfer files with ease. FreeTP handles your files securely, keeps your server connection clean, and supports sophisticated subfolder-to-profile mappings for complex multi-server projects.
 
-## Features
+---
 
-### 🔌 Easy Connection Management
+## Key Features
 
-- **Multiple profiles**: Save and switch between different FTP servers
-- **Secure credentials**: Passwords stored using VS Code's SecretStorage
-- **FTPS support**: Secure FTP over TLS/SSL
-- **Auto-reconnect**: Automatically reconnect when connection drops
+### 🔌 Intelligent Connection Lifecycle (New!)
+- **Inactivity Auto-Disconnect**: Automatically closes active FTP sockets after a configurable period of inactivity (default: 3 minutes) to avoid hanging connections and respect server IP limits.
+- **Transparent Reconnection**: The extension seamlessly reconnects in the background the moment you trigger an action (such as saving a file or running a sync), with zero manual effort and no connection errors.
+- **Secure credentials**: Passwords are encrypted and safely stored in VS Code's native OS-level `SecretStorage`.
+- **FTPS support**: Robust FTP over TLS/SSL encryption.
 
-### 📁 File Explorer
+### 📁 Advanced Subfolder-to-Profile Mappings (New!)
+- **Multi-Profile Folder Routing**: Map specific local folders (e.g., `src/frontend` and `src/backend`) to completely different FTP profiles or unique remote target paths.
+- **Relative Path Alignment**: Files inside a mapped subfolder are resolved relative to that subfolder, guaranteeing perfectly aligned deployments without redundant nested directories.
+- **Background Profile Switching**: The transfer queue automatically switches or reconnects to the correct FTP target profile on the fly based on which files are being uploaded/downloaded.
 
-- **Tree view**: Browse remote files in a familiar tree structure
-- **Context menus**: Right-click for quick actions
-- **Icons**: File type icons for easy identification
-- **Refresh**: Instantly refresh to see latest changes
+### 🔄 Symmetrical Sync & Compare
+- **Side-by-Side Diff View**: Instantly compare any local file against its remote counterpart in VS Code's native diff editor.
+- **Interactive Sync Preview**: See exactly which files will be uploaded, downloaded, or deleted before initiating bulk transfers.
+- **Bi-Directional Sync**: Support for Sync Local → Remote and Sync Remote → Local.
 
-### ⬆️ Upload Files
+### ⚡ Fast Bulk Transfers & Queue
+- **High-Performance Queue**: Displays transfer status, real-time speeds, and progress tracking.
+- **Queue Controls**: Pause, resume, or clear your transfers at any time.
+- **Automated Retries**: Automatically retries failed files up to 3 times before registering a failure.
 
-- **Single file**: Upload the current file with a keyboard shortcut
-- **Folder upload**: Upload entire directories recursively
-- **Auto-upload on save**: Automatically upload when you save a file
-- **Drag & drop**: (Coming soon)
-
-### ⬇️ Download Files
-
-- **Single file**: Download any remote file
-- **Folder download**: Download entire directories
-- **Open remote file**: View remote files without downloading permanently
-
-### 🔄 Sync & Compare
-
-- **Preview sync**: See what will change before syncing
-- **Local → Remote**: Push your local changes to server
-- **Remote → Local**: Pull server changes to local
-- **Diff view**: Compare local vs remote files side-by-side
-
-### ⚡ Fast Bulk Transfers
-
-- **Transfer queue**: View and manage pending transfers
-- **Progress tracking**: Real-time progress for all transfers
-- **Pause/Resume**: Control the transfer queue
-- **Auto-retry**: Automatic retry on failed transfers
-
-### 📋 Additional Features
-
-- **Transfer history**: View past transfers with success/failure status
-- **Ignore patterns**: `.ftpignore` file support (gitignore syntax)
-- **Keyboard shortcuts**: Quick access to common actions
-- **Status bar**: Connection status at a glance
-
-## Installation
-
-1. Open VS Code
-2. Go to Extensions (Ctrl+Shift+X)
-3. Search for "FreeTP"
-4. Click Install
-
-Or install from VSIX:
-
-```bash
-code --install-extension freetp-1.0.0.vsix
-```
+---
 
 ## Quick Start
 
-1. **Open your project** in VS Code
-2. **Click the FreeTP icon** in the Activity Bar (left sidebar)
-3. **Click "Connect"** and create a new profile
-4. **Enter your FTP details**: host, port, username, password
+1. **Open your project** in VS Code.
+2. **Click the FreeTP icon** in the Activity Bar (left sidebar).
+3. **Click "Connect"** to create a new connection profile.
+4. **Enter your FTP details** (host, port, username, password).
 5. **Start transferring files!**
+
+---
 
 ## Configuration
 
-### Settings
+### Extension Settings
 
-Open Settings (Ctrl+,) and search for "freetp":
+Open Settings (`Ctrl+,` or `Cmd+,`) and search for "freetp":
 
-| Setting                            | Default | Description                             |
-| ---------------------------------- | ------- | --------------------------------------- |
-| `freetp.autoUploadOnSave`          | `false` | Automatically upload files when saved   |
-| `freetp.confirmBeforeUpload`       | `true`  | Show confirmation before uploading      |
-| `freetp.confirmBeforeDownload`     | `true`  | Show confirmation before downloading    |
-| `freetp.confirmBeforeDelete`       | `true`  | Show confirmation before deleting       |
-| `freetp.parallelConnections`       | `3`     | Number of parallel FTP connections      |
-| `freetp.connectionTimeout`         | `30000` | Connection timeout in milliseconds      |
-| `freetp.autoReconnect`             | `true`  | Auto-reconnect on connection loss       |
-| `freetp.showTransferNotifications` | `true`  | Show notifications on transfer complete |
+| Setting | Default | Description |
+| :--- | :--- | :--- |
+| `freetp.autoUploadOnSave` | `false` | Automatically upload files to the server when saved |
+| `freetp.autoDisconnectInterval` | `3` | Minutes of inactivity before automatically closing connection (0 to disable) |
+| `freetp.autoReconnect` | `true` | Auto-reconnect on connection loss |
+| `freetp.confirmBeforeUpload` | `true` | Show confirmation before uploading files |
+| `freetp.confirmBeforeDownload` | `true` | Show confirmation before downloading files (overwrite local) |
+| `freetp.confirmBeforeDelete` | `true` | Show confirmation before deleting remote files |
+| `freetp.parallelConnections` | `3` | Number of parallel FTP connections for queue tasks |
+| `freetp.connectionTimeout` | `30000` | Connection timeout in milliseconds |
+| `freetp.showTransferNotifications` | `true` | Show status notifications on transfer completions |
 
-### Profile Configuration
+### Workspace Configuration (`.ftpconfig.json`)
 
-FTP profiles are stored in `.ftpconfig.json` in your workspace root:
+Your FTP profiles and mappings are stored in `.vscode/ftpconfig.json` (or `.ftpconfig.json` in your workspace root):
 
 ```json
 {
   "version": "1.0.0",
   "profiles": [
     {
-      "name": "Production Server",
+      "name": "Production Frontend",
       "host": "ftp.example.com",
       "port": 21,
-      "username": "user",
-      "remotePath": "/var/www/html",
+      "username": "deploy_user",
+      "remotePath": "/var/www/my-app/public",
+      "protocol": "ftps",
+      "passive": true,
+      "autoConnect": false
+    },
+    {
+      "name": "Production Backend",
+      "host": "ftp.example.com",
+      "port": 21,
+      "username": "deploy_user",
+      "remotePath": "/var/www/my-app/api",
       "protocol": "ftps",
       "passive": true,
       "autoConnect": false
     }
   ],
-  "activeProfile": "Production Server"
+  "activeProfile": "Production Frontend",
+  "folderMappings": {
+    "src/frontend": "Production Frontend",
+    "src/backend": "Production Backend"
+  }
 }
 ```
 
-> **Note**: Passwords are NOT stored in this file. They are securely stored in VS Code's SecretStorage.
+> 🔒 **Security Notice**: Passwords are never written to this configuration file. They are stored securely in VS Code's OS-level credentials vault.
 
-### Ignore Patterns
+### Exclude Files (`.ftpignore`)
 
-Create a `.ftpignore` file in your workspace root:
+To ignore specific directories or file extensions, create a `.ftpignore` file in your workspace root (supporting standard `.gitignore` syntax):
 
 ```gitignore
 # Dependencies
@@ -127,30 +108,31 @@ vendor/
 # Version control
 .git/
 
-# IDE files
+# IDE config files
 .vscode/
-.idea/
 
-# Build artifacts
+# Build artifacts & temp files
 dist/
 build/
-
-# Environment files
+*.log
 .env
-.env.local
 ```
+
+---
 
 ## Keyboard Shortcuts
 
-| Shortcut       | Command             |
-| -------------- | ------------------- |
-| `Ctrl+Shift+U` | Upload current file |
-| `Ctrl+Shift+D` | Download file       |
-| `Ctrl+Shift+C` | Compare with remote |
+| Shortcut | Command |
+| :--- | :--- |
+| `Ctrl+Shift+U` / `Cmd+Shift+U` | Upload current active file |
+| `Ctrl+Shift+D` / `Cmd+Shift+D` | Download current active file |
+| `Ctrl+Shift+C` / `Cmd+Shift+C` | Compare active file with remote counterpart |
+
+---
 
 ## Commands
 
-Open Command Palette (Ctrl+Shift+P) and type "FreeTP":
+Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and search for **FreeTP**:
 
 - `FreeTP: Connect to FTP Server`
 - `FreeTP: Disconnect`
@@ -162,31 +144,18 @@ Open Command Palette (Ctrl+Shift+P) and type "FreeTP":
 - `FreeTP: Preview Sync Changes`
 - `FreeTP: Sync Local → Remote`
 - `FreeTP: Sync Remote → Local`
-- `FreeTP: Pause Transfer Queue`
-- `FreeTP: Resume Transfer Queue`
-- `FreeTP: Clear Transfer Queue`
+- `FreeTP: Map Folder to Profile`
+- `FreeTP: Remove Folder Mapping`
 - `FreeTP: Switch Connection Profile`
 - `FreeTP: Edit Connection Profile`
+- `FreeTP: Pause/Resume/Clear Transfer Queue`
 
-## Security
-
-- **Passwords are encrypted**: Using VS Code's SecretStorage API
-- **FTPS supported**: For encrypted data transfer
-- **Workspace Trust**: Respects VS Code's workspace trust settings
-
-## Known Issues
-
-- Large file transfers may timeout on slow connections
-- Some FTP servers with non-standard configurations may not work
+---
 
 ## Contributing
 
-Found a bug or have a suggestion? Please open an issue on GitHub!
+We welcome contributions to FreeTP! Please check out [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, branching rules, and PR standards.
 
 ## License
 
 MIT
-
----
-
-**Enjoy using FreeTP!** 🚀
