@@ -12,7 +12,8 @@ import {
     remoteToLocalPath,
     getAllFiles, 
     getFileStats,
-    ensureDir
+    ensureDir,
+    showAutoDismissNotification
 } from '../utils/fileUtils';
 import { ProfileManager } from '../config/ProfileManager';
 
@@ -183,7 +184,7 @@ async function previewSyncCommand(
             const syncItems = await compareFolders(connectionManager, ignoreManager, profileManager);
 
             if (syncItems.length === 0) {
-                vscode.window.showInformationMessage('FreeTP: All files are in sync!');
+                showAutoDismissNotification('FreeTP: All files are in sync!');
                 return;
             }
 
@@ -288,7 +289,7 @@ async function syncLocalToRemote(
             // Add all to queue
             queue.addUploads(uploadItems);
             
-            vscode.window.showInformationMessage(`Syncing ${uploadItems.length} files to server...`);
+            showAutoDismissNotification(`Syncing ${uploadItems.length} files to server...`);
             logger.info(`Queued ${uploadItems.length} files for sync upload`);
         });
 
@@ -373,7 +374,7 @@ async function syncRemoteToLocal(
             // Add all to queue
             queue.addDownloads(downloadItems);
             
-            vscode.window.showInformationMessage(`Syncing ${downloadItems.length} files from server...`);
+            showAutoDismissNotification(`Syncing ${downloadItems.length} files from server...`);
             logger.info(`Queued ${downloadItems.length} files for sync download`);
         });
 

@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { FtpFileItem } from '../types';
 import { logger } from '../utils/logger';
-import { getWorkspaceRoot, remoteToLocalPath, ensureDir, getTempFilePath } from '../utils/fileUtils';
+import { getWorkspaceRoot, remoteToLocalPath, ensureDir, getTempFilePath, showAutoDismissNotification } from '../utils/fileUtils';
 import { ProfileManager } from '../config/ProfileManager';
 
 /**
@@ -110,7 +110,7 @@ async function compareFileCommand(
         }
 
         if (!remoteExists) {
-            vscode.window.showInformationMessage('File only exists locally (not on server)');
+            showAutoDismissNotification('File only exists locally (not on server)');
             return;
         }
 

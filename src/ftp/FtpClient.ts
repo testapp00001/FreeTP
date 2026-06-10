@@ -71,7 +71,8 @@ export class FtpClient {
      */
     async list(remotePath: string = '/'): Promise<FtpFileItem[]> {
         try {
-            const items = await this.client.list(remotePath);
+            await this.client.cd(remotePath);
+            const items = await this.client.list();
             
             return items.map(item => ({
                 name: item.name,
@@ -98,9 +99,12 @@ export class FtpClient {
         try {
             logger.info(`Uploading ${localPath} to ${remotePath}`);
             
-            // Ensure remote directory exists
             const remoteDir = path.posix.dirname(remotePath);
+            const remoteFile = path.posix.basename(remotePath);
+            
+            // Ensure remote directory exists and cd to it
             await this.ensureRemoteDir(remoteDir);
+            await this.client.cd(remoteDir);
             
             // Track progress
             if (onProgress) {
@@ -109,7 +113,7 @@ export class FtpClient {
                 });
             }
             
-            await this.client.uploadFrom(localPath, remotePath);
+            await this.client.uploadFrom(localPath, remoteFile);
             
             // Stop tracking
             this.client.trackProgress();
@@ -138,6 +142,12 @@ export class FtpClient {
             const fs = await import('fs');
             await fs.promises.mkdir(localDir, { recursive: true });
             
+            const remoteDir = path.posix.dirname(remotePath);
+            const remoteFile = path.posix.basename(remotePath);
+            
+            // cd to remote directory
+            await this.client.cd(remoteDir);
+            
             // Track progress
             if (onProgress) {
                 this.client.trackProgress(info => {
@@ -145,7 +155,7 @@ export class FtpClient {
                 });
             }
             
-            await this.client.downloadTo(localPath, remotePath);
+            await this.client.downloadTo(localPath, remoteFile);
             
             // Stop tracking
             this.client.trackProgress();
@@ -192,7 +202,10 @@ export class FtpClient {
     async deleteFile(remotePath: string): Promise<void> {
         try {
             logger.info(`Deleting remote file: ${remotePath}`);
-            await this.client.remove(remotePath);
+            const remoteDir = path.posix.dirname(remotePath);
+            const remoteFile = path.posix.basename(remotePath);
+            await this.client.cd(remoteDir);
+            await this.client.remove(remoteFile);
             logger.info(`Deleted: ${remotePath}`);
         } catch (error) {
             logger.error(`Failed to delete file ${remotePath}`, error as Error);
@@ -258,7 +271,10 @@ export class FtpClient {
      */
     async getFileSize(remotePath: string): Promise<number> {
         try {
-            return await this.client.size(remotePath);
+            const remoteDir = path.posix.dirname(remotePath);
+            const remoteFile = path.posix.basename(remotePath);
+            await this.client.cd(remoteDir);
+            return await this.client.size(remoteFile);
         } catch {
             return 0;
         }
@@ -269,7 +285,10 @@ export class FtpClient {
      */
     async getModifiedTime(remotePath: string): Promise<Date | null> {
         try {
-            return await this.client.lastMod(remotePath);
+            const remoteDir = path.posix.dirname(remotePath);
+            const remoteFile = path.posix.basename(remotePath);
+            await this.client.cd(remoteDir);
+            return await this.client.lastMod(remoteFile);
         } catch {
             return null;
         }
@@ -280,14 +299,15 @@ export class FtpClient {
      */
     async exists(remotePath: string): Promise<boolean> {
         try {
-            await this.client.size(remotePath);
+            const remoteDir = path.posix.dirname(remotePath);
+            const remoteFile = path.posix.basename(remotePath);
+            await this.client.cd(remoteDir);
+            await this.client.size(remoteFile);
             return true;
         } catch {
             // Try as directory
             try {
-                const currentDir = await this.client.pwd();
                 await this.client.cd(remotePath);
-                await this.client.cd(currentDir);
                 return true;
             } catch {
                 return false;

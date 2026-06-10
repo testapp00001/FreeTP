@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FtpConfig, FtpProfile } from '../types';
 import { logger } from '../utils/logger';
-import { getWorkspaceRoot } from '../utils/fileUtils';
+import { getWorkspaceRoot, showAutoDismissNotification } from '../utils/fileUtils';
 
 const CONFIG_DIR = '.vscode';
 const CONFIG_FILE_NAME = 'ftpconfig.json';
@@ -87,7 +87,7 @@ export class ProfileManager {
                 await fs.promises.copyFile(oldPath, newPath);
                 await fs.promises.unlink(oldPath);
                 logger.info(`Migrated config from ${oldPath} to ${newPath}`);
-                vscode.window.showInformationMessage('FreeTP config moved to .vscode/ftpconfig.json');
+                showAutoDismissNotification('FreeTP config moved to .vscode/ftpconfig.json');
             } catch (error) {
                 logger.error('Failed to migrate config', error as Error);
                 // Fall back to old path
@@ -327,28 +327,58 @@ export class ProfileManager {
      * Get profile for a specific folder path based on folder mappings
      */
     getProfileForFolder(relativePath: string): { profile: FtpProfile; folder: string } | undefined {
-        if (!this.config?.folderMappings) {
-            return undefined;
-        }
-
         const normalized = relativePath.replace(/\\/g, '/');
 
-        // Find the most specific (longest) matching folder mapping
-        let bestMatch = '';
-        let bestProfileName = '';
+        // 1. Check profiles for matching context attribute
+        const profiles = this.getAllProfiles();
+        let bestContextMatch = '';
+        const matchingProfiles: FtpProfile[] = [];
 
-        for (const [folder, profileName] of Object.entries(this.config.folderMappings)) {
-            const isMatch = normalized === folder || normalized.startsWith(folder + '/');
-            if (isMatch && folder.length > bestMatch.length) {
-                bestMatch = folder;
-                bestProfileName = profileName;
+        for (const profile of profiles) {
+            if (profile.context) {
+                const context = profile.context.replace(/\\/g, '/');
+                const isMatch = normalized === context || normalized.startsWith(context + '/');
+                if (isMatch) {
+                    if (context.length > bestContextMatch.length) {
+                        bestContextMatch = context;
+                        matchingProfiles.length = 0; // Clear shorter matches
+                        matchingProfiles.push(profile);
+                    } else if (context.length === bestContextMatch.length) {
+                        matchingProfiles.push(profile);
+                    }
+                }
             }
         }
 
-        if (bestProfileName) {
-            const profile = this.getProfile(bestProfileName);
-            if (profile) {
-                return { profile, folder: bestMatch };
+        // If we found matches via the profile context property
+        if (matchingProfiles.length > 0) {
+            const activeName = this.getActiveProfileName();
+            const activeMatch = matchingProfiles.find(p => p.name === activeName);
+            if (activeMatch) {
+                return { profile: activeMatch, folder: bestContextMatch };
+            }
+            return { profile: matchingProfiles[0], folder: bestContextMatch };
+        }
+
+        // 2. Legacy folder mappings fallback
+        if (this.config?.folderMappings) {
+            // Find the most specific (longest) matching folder mapping
+            let bestMatch = '';
+            let bestProfileName = '';
+
+            for (const [folder, profileName] of Object.entries(this.config.folderMappings)) {
+                const isMatch = normalized === folder || normalized.startsWith(folder + '/');
+                if (isMatch && folder.length > bestMatch.length) {
+                    bestMatch = folder;
+                    bestProfileName = profileName;
+                }
+            }
+
+            if (bestProfileName) {
+                const profile = this.getProfile(bestProfileName);
+                if (profile) {
+                    return { profile, folder: bestMatch };
+                }
             }
         }
 
@@ -389,15 +419,56 @@ export class ProfileManager {
             return '';
         }
 
-        // Check if there are folder mappings
+        // 1. Check if the active profile has a context defined
+        if (activeProfile.context && activeProfile.remotePath) {
+            const mappedRemote = activeProfile.remotePath;
+            const isMatch = remoteFilePath === mappedRemote || 
+                (mappedRemote === '/' && remoteFilePath.startsWith('/')) ||
+                remoteFilePath.startsWith(mappedRemote.replace(/\/$/, '') + '/');
+            
+            if (isMatch) {
+                const parentNorm = mappedRemote.replace(/\/$/, '');
+                let relativePath = remoteFilePath.substring(parentNorm.length);
+                if (relativePath.startsWith('/')) {
+                    relativePath = relativePath.substring(1);
+                }
+                
+                const contextClean = activeProfile.context.replace(/^\.?\//, '').replace(/\/$/, '');
+                const relPathClean = relativePath.replace(/^\//, '');
+                if (relPathClean === contextClean || relPathClean.startsWith(contextClean + '/')) {
+                    relativePath = relPathClean.substring(contextClean.length);
+                }
+                
+                if (relativePath.startsWith('/')) {
+                    relativePath = relativePath.substring(1);
+                }
+                return path.join(workspaceRoot, activeProfile.context, relativePath);
+            }
+        }
+
+        // 2. Legacy folder mappings check
         if (this.config?.folderMappings) {
             for (const [folder, profileName] of Object.entries(this.config.folderMappings)) {
                 const profile = this.getProfile(profileName);
                 if (profile && profile.remotePath) {
                     const mappedRemote = profile.remotePath;
-                    // If the remote file starts with the mapped remote path
-                    if (remoteFilePath === mappedRemote || remoteFilePath.startsWith(mappedRemote + '/')) {
-                        let relativePath = remoteFilePath.substring(mappedRemote.length);
+                    const isMatch = remoteFilePath === mappedRemote || 
+                        (mappedRemote === '/' && remoteFilePath.startsWith('/')) ||
+                        remoteFilePath.startsWith(mappedRemote.replace(/\/$/, '') + '/');
+                    
+                    if (isMatch) {
+                        const parentNorm = mappedRemote.replace(/\/$/, '');
+                        let relativePath = remoteFilePath.substring(parentNorm.length);
+                        if (relativePath.startsWith('/')) {
+                            relativePath = relativePath.substring(1);
+                        }
+                        
+                        const folderClean = folder.replace(/^\.?\//, '').replace(/\/$/, '');
+                        const relPathClean = relativePath.replace(/^\//, '');
+                        if (relPathClean === folderClean || relPathClean.startsWith(folderClean + '/')) {
+                            relativePath = relPathClean.substring(folderClean.length);
+                        }
+                        
                         if (relativePath.startsWith('/')) {
                             relativePath = relativePath.substring(1);
                         }

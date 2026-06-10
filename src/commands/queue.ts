@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { FtpQueue } from '../ftp/FtpQueue';
+import { showAutoDismissNotification } from '../utils/fileUtils';
 
 /**
  * Register queue control commands
@@ -12,7 +13,7 @@ export function registerQueueCommands(
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.pauseQueue', () => {
             queue.pause();
-            vscode.window.showInformationMessage('FreeTP: Transfer queue paused');
+            showAutoDismissNotification('FreeTP: Transfer queue paused');
         })
     );
 
@@ -20,7 +21,7 @@ export function registerQueueCommands(
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.resumeQueue', () => {
             queue.resume();
-            vscode.window.showInformationMessage('FreeTP: Transfer queue resumed');
+            showAutoDismissNotification('FreeTP: Transfer queue resumed');
         })
     );
 
@@ -35,7 +36,7 @@ export function registerQueueCommands(
             
             if (confirm === 'Clear') {
                 queue.clear();
-                vscode.window.showInformationMessage('FreeTP: Transfer queue cleared');
+                showAutoDismissNotification('FreeTP: Transfer queue cleared');
             }
         })
     );

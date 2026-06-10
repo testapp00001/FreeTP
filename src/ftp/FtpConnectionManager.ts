@@ -2,8 +2,7 @@ import * as vscode from 'vscode';
 import { FtpClient } from './FtpClient';
 import { FtpProfile, ConnectionStatus } from '../types';
 import { logger } from '../utils/logger';
-import { clearTimeout } from 'node:timers';
-import { setTimeout } from 'node:timers/promises';
+import { showAutoDismissNotification } from '../utils/fileUtils';
 
 /**
  * Manages FTP connections and credentials
@@ -14,7 +13,6 @@ export class FtpConnectionManager {
     private context: vscode.ExtensionContext;
     private currentProfile: FtpProfile | null = null;
     private lastConnectedProfile: FtpProfile | null = null;
-    private inactivityTimeout: any = null;
     private _status: ConnectionStatus = 'disconnected';
     private statusChangeEmitter = new vscode.EventEmitter<ConnectionStatus>();
     private reconnectAttempts = 0;
@@ -122,12 +120,11 @@ export class FtpConnectionManager {
             this.lastConnectedProfile = profile;
             this.reconnectAttempts = 0;
             this.setStatus('connected');
-            this.resetInactivityTimer();
             
             // Set context for menu visibility
             await vscode.commands.executeCommand('setContext', 'freetp.connected', true);
             
-            vscode.window.showInformationMessage(`FreeTP: Connected to ${profile.host}`);
+            showAutoDismissNotification(`FreeTP: Connected to ${profile.host}`);
             return true;
         } catch (error) {
             this.setStatus('error');
@@ -143,17 +140,13 @@ export class FtpConnectionManager {
      */
     async disconnect(): Promise<void> {
         try {
-            if (this.inactivityTimeout) {
-                global.clearTimeout(this.inactivityTimeout);
-                this.inactivityTimeout = null;
-            }
             await this.client.disconnect();
             this.currentProfile = null;
             this.setStatus('disconnected');
             
             await vscode.commands.executeCommand('setContext', 'freetp.connected', false);
             
-            vscode.window.showInformationMessage('FreeTP: Disconnected');
+            showAutoDismissNotification('FreeTP: Disconnected');
         } catch (error) {
             logger.error('Disconnect error', error as Error);
         }
@@ -190,25 +183,7 @@ export class FtpConnectionManager {
         return this.isOperationInProgress;
     }
 
-    /**
-     * Reset inactivity timer for auto-disconnection
-     */
-    private resetInactivityTimer(): void {
-        if (this.inactivityTimeout) {
-            global.clearTimeout(this.inactivityTimeout);
-            this.inactivityTimeout = null;
-        }
 
-        const config = vscode.workspace.getConfiguration('freetp');
-        const minutes = config.get<number>('autoDisconnectInterval', 3);
-        
-        if (minutes > 0 && this.isConnected) {
-            this.inactivityTimeout = global.setTimeout(() => {
-                logger.info(`Inactivity timeout reached (${minutes}m). Disconnecting...`);
-                this.disconnect();
-            }, minutes * 60 * 1000);
-        }
-    }
 
     /**
      * Execute operation with mutex lock and auto-reconnect/auto-switching.
@@ -252,7 +227,6 @@ export class FtpConnectionManager {
             
             try {
                 const result = await operation(this.client);
-                this.resetInactivityTimer();
                 return result;
             } catch (error) {
                 // Try to reconnect once on failure
@@ -260,7 +234,6 @@ export class FtpConnectionManager {
                     const reconnected = await this.reconnect();
                     if (reconnected) {
                         const result = await operation(this.client);
-                        this.resetInactivityTimer();
                         return result;
                     }
                 }
@@ -278,9 +251,6 @@ export class FtpConnectionManager {
     }
 
     dispose(): void {
-        if (this.inactivityTimeout) {
-            global.clearTimeout(this.inactivityTimeout);
-        }
         this.client.disconnect();
         this.statusChangeEmitter.dispose();
     }

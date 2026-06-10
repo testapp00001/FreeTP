@@ -11,6 +11,7 @@ export interface FtpProfile {
     protocol: 'ftp' | 'ftps';
     passive: boolean;
     autoConnect: boolean;
+    context?: string;
 }
 
 /**

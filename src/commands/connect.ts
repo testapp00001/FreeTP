@@ -5,7 +5,7 @@ import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { ProfileManager } from '../config/ProfileManager';
 import { FtpProfile } from '../types';
 import { logger } from '../utils/logger';
-import { getWorkspaceRoot } from '../utils/fileUtils';
+import { getWorkspaceRoot, showAutoDismissNotification } from '../utils/fileUtils';
 
 /**
  * Register connect/disconnect commands
@@ -161,7 +161,7 @@ async function switchProfileCommand(
     const profiles = profileManager.getAllProfiles();
     
     if (profiles.length === 0) {
-        vscode.window.showInformationMessage('No FTP profiles configured');
+        showAutoDismissNotification('No FTP profiles configured');
         return;
     }
 
@@ -200,7 +200,7 @@ async function editProfileCommand(profileManager: ProfileManager): Promise<void>
     const profiles = profileManager.getAllProfiles();
     
     if (profiles.length === 0) {
-        vscode.window.showInformationMessage('No FTP profiles to edit');
+        showAutoDismissNotification('No FTP profiles to edit');
         return;
     }
 
@@ -241,7 +241,7 @@ async function editProfileCommand(profileManager: ProfileManager): Promise<void>
             
             if (confirm === 'Delete') {
                 await profileManager.deleteProfile(toDelete.label);
-                vscode.window.showInformationMessage(`Deleted profile: ${toDelete.label}`);
+                showAutoDismissNotification(`Deleted profile: ${toDelete.label}`);
             }
         }
         return;
@@ -255,6 +255,7 @@ async function editProfileCommand(profileManager: ProfileManager): Promise<void>
         { label: 'Username', description: profile.username },
         { label: 'Remote Path', description: profile.remotePath },
         { label: 'Protocol', description: profile.protocol.toUpperCase() },
+        { label: 'Context', description: profile.context || '' },
     ], {
         placeHolder: `Edit ${profile.name} - select field to change`
     });
@@ -289,10 +290,17 @@ async function editProfileCommand(profileManager: ProfileManager): Promise<void>
         case 'Protocol':
             profile.protocol = newValue.toLowerCase() as 'ftp' | 'ftps';
             break;
+        case 'Context':
+            if (newValue.trim() === '') {
+                delete profile.context;
+            } else {
+                profile.context = newValue.trim();
+            }
+            break;
     }
 
     await profileManager.saveProfile(profile, false);
-    vscode.window.showInformationMessage(`Updated ${choice.label} for ${profile.name}`);
+    showAutoDismissNotification(`Updated ${choice.label} for ${profile.name}`);
 }
 
 /**
@@ -306,7 +314,7 @@ async function changePasswordCommand(
     const profiles = profileManager.getAllProfiles();
 
     if (profiles.length === 0) {
-        vscode.window.showInformationMessage('No FTP profiles configured');
+        showAutoDismissNotification('No FTP profiles configured');
         return;
     }
 
@@ -335,7 +343,7 @@ async function changePasswordCommand(
     }
 
     await connectionManager.storePassword(selected.profile.name, newPassword);
-    vscode.window.showInformationMessage(`Password updated for ${selected.profile.name}`);
+    showAutoDismissNotification(`Password updated for ${selected.profile.name}`);
 }
 
 /**
@@ -355,7 +363,7 @@ async function mapFolderToProfileCommand(
     const profiles = profileManager.getAllProfiles();
 
     if (profiles.length === 0) {
-        vscode.window.showInformationMessage('No FTP profiles configured. Create a profile first.');
+        showAutoDismissNotification('No FTP profiles configured. Create a profile first.');
         return;
     }
 
@@ -401,7 +409,7 @@ async function mapFolderToProfileCommand(
     }
 
     await profileManager.setFolderMapping(folderPath, selected.profile.name);
-    vscode.window.showInformationMessage(`Mapped "${folderPath}" → profile "${selected.profile.name}"`);
+    showAutoDismissNotification(`Mapped "${folderPath}" → profile "${selected.profile.name}"`);
 }
 
 /**
@@ -412,7 +420,7 @@ async function unmapFolderCommand(profileManager: ProfileManager): Promise<void>
     const config = profileManager.getConfig();
     
     if (!config?.folderMappings || Object.keys(config.folderMappings).length === 0) {
-        vscode.window.showInformationMessage('No folder mappings configured');
+        showAutoDismissNotification('No folder mappings configured');
         return;
     }
 
@@ -430,5 +438,5 @@ async function unmapFolderCommand(profileManager: ProfileManager): Promise<void>
     }
 
     await profileManager.removeFolderMapping(selected.label);
-    vscode.window.showInformationMessage(`Removed mapping for "${selected.label}"`);
+    showAutoDismissNotification(`Removed mapping for "${selected.label}"`);
 }

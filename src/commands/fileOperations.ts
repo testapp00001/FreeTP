@@ -3,6 +3,7 @@ import * as path from 'path';
 import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { FtpFileItem } from '../types';
 import { logger } from '../utils/logger';
+import { showAutoDismissNotification } from '../utils/fileUtils';
 
 /**
  * Register file operation commands (delete, rename, create folder)
@@ -82,7 +83,7 @@ async function deleteRemote(
             }
         });
 
-        vscode.window.showInformationMessage(`Deleted: ${ftpItem.name}`);
+        showAutoDismissNotification(`Deleted: ${ftpItem.name}`);
         logger.info(`Deleted remote ${ftpItem.type}: ${ftpItem.path}`);
 
         if (refreshExplorer) {
@@ -138,7 +139,7 @@ async function renameRemote(
             await client.rename(ftpItem.path, newPath);
         });
 
-        vscode.window.showInformationMessage(`Renamed to: ${newName}`);
+        showAutoDismissNotification(`Renamed to: ${newName}`);
         logger.info(`Renamed: ${ftpItem.path} -> ${newPath}`);
 
         if (refreshExplorer) {
@@ -195,7 +196,7 @@ async function createFolder(
             await client.createDirectory(newPath);
         });
 
-        vscode.window.showInformationMessage(`Created folder: ${folderName}`);
+        showAutoDismissNotification(`Created folder: ${folderName}`);
         logger.info(`Created folder: ${newPath}`);
 
         if (refreshExplorer) {

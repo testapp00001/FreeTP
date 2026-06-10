@@ -4,7 +4,7 @@ import { FtpConnectionManager } from '../ftp/FtpConnectionManager';
 import { FtpQueue } from '../ftp/FtpQueue';
 import { FtpFileItem } from '../types';
 import { logger } from '../utils/logger';
-import { getWorkspaceRoot, remoteToLocalPath, ensureDir } from '../utils/fileUtils';
+import { getWorkspaceRoot, remoteToLocalPath, ensureDir, showAutoDismissNotification } from '../utils/fileUtils';
 import { ProfileManager } from '../config/ProfileManager';
 
 /**
@@ -20,6 +20,13 @@ export function registerDownloadCommands(
     context.subscriptions.push(
         vscode.commands.registerCommand('freetp.downloadFile', async (item?: any) => {
             await downloadFile(connectionManager, queue, profileManager, item);
+        })
+    );
+
+    // Overwrite local file from server
+    context.subscriptions.push(
+        vscode.commands.registerCommand('freetp.downloadFileOverwrite', async (item?: any) => {
+            await downloadFileOverwrite(connectionManager, queue, profileManager, item);
         })
     );
 
@@ -57,39 +64,58 @@ async function downloadFile(
             return;
         }
 
-        // Get remote file info
-        let ftpItem: FtpFileItem;
-        
+        let localPath: string;
+        let remotePath: string;
+        let targetProfile = profile;
+
         if (item && item.ftpItem) {
-            ftpItem = item.ftpItem;
+            // Called from FTP Explorer
+            const ftpItem: FtpFileItem = item.ftpItem;
+            remotePath = ftpItem.path;
+            localPath = profileManager.resolveLocalPath(ftpItem.path, profile);
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            if (mapping) {
+                targetProfile = mapping.profile;
+            }
+        } else if (item && item.resourceUri) {
+            // Called from Source Control context menu
+            localPath = item.resourceUri.fsPath;
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            targetProfile = mapping?.profile || profile;
+            remotePath = profileManager.resolveRemotePath(localPath, profile);
+        } else if (item instanceof vscode.Uri) {
+            // Called from local file explorer or editor context menu
+            localPath = item.fsPath;
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            targetProfile = mapping?.profile || profile;
+            remotePath = profileManager.resolveRemotePath(localPath, profile);
         } else {
             // Prompt for remote path
-            const remotePath = await vscode.window.showInputBox({
+            const inputPath = await vscode.window.showInputBox({
                 prompt: 'Enter remote file path to download',
                 placeHolder: '/path/to/file.txt'
             });
             
-            if (!remotePath) {
+            if (!inputPath) {
                 return;
             }
-
-            ftpItem = {
-                name: path.posix.basename(remotePath),
-                path: remotePath,
-                type: 'file',
-                size: 0,
-                modifiedDate: new Date()
-            };
+            remotePath = inputPath;
+            localPath = profileManager.resolveLocalPath(remotePath, profile);
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            if (mapping) {
+                targetProfile = mapping.profile;
+            }
         }
-
-        // Calculate local path
-        const localPath = profileManager.resolveLocalPath(ftpItem.path, profile);
 
         // Confirmation
         const config = vscode.workspace.getConfiguration('freetp');
         if (config.get<boolean>('confirmBeforeDownload', true)) {
             const confirm = await vscode.window.showInformationMessage(
-                `Download ${ftpItem.name} to ${localPath}?`,
+                `Download remote ${remotePath} to local ${localPath}?`,
                 'Download',
                 'Cancel'
             );
@@ -102,10 +128,10 @@ async function downloadFile(
         await ensureDir(path.dirname(localPath));
 
         // Add to queue
-        queue.addDownload(ftpItem.path, localPath, ftpItem.size, profile);
+        queue.addDownload(remotePath, localPath, 0, targetProfile);
         
-        vscode.window.showInformationMessage(`Downloading: ${ftpItem.name}`);
-        logger.info(`Queued download: ${ftpItem.path} -> ${localPath}`);
+        showAutoDismissNotification(`Downloading: ${path.posix.basename(remotePath)}`);
+        logger.info(`Queued download: ${remotePath} -> ${localPath}`);
 
     } catch (error) {
         logger.error('Download failed', error as Error);
@@ -187,7 +213,7 @@ async function downloadFolder(
         // Add all to queue
         queue.addDownloads(downloadItems);
         
-        vscode.window.showInformationMessage(`Downloading ${downloadItems.length} files...`);
+        showAutoDismissNotification(`Downloading ${downloadItems.length} files...`);
         logger.info(`Queued ${downloadItems.length} files for download`);
 
     } catch (error) {
@@ -261,4 +287,95 @@ async function getAllRemoteFiles(
     
     await scan(remotePath);
     return files;
+}
+
+async function downloadFileOverwrite(
+    connectionManager: FtpConnectionManager,
+    queue: FtpQueue,
+    profileManager: ProfileManager,
+    item?: any
+): Promise<void> {
+    try {
+        const profile = connectionManager.getProfile() || connectionManager.getLastConnectedProfile();
+        if (!profile) {
+            vscode.window.showWarningMessage('No active FTP profile. Connect to a server first.');
+            return;
+        }
+
+        const workspaceRoot = getWorkspaceRoot();
+        if (!workspaceRoot) {
+            vscode.window.showErrorMessage('No workspace folder open');
+            return;
+        }
+
+        let localPath: string;
+        let remotePath: string;
+        let targetProfile = profile;
+
+        if (item && item.ftpItem) {
+            // Called from FTP Explorer
+            const ftpItem: FtpFileItem = item.ftpItem;
+            remotePath = ftpItem.path;
+            localPath = profileManager.resolveLocalPath(ftpItem.path, profile);
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            if (mapping) {
+                targetProfile = mapping.profile;
+            }
+        } else if (item && item.resourceUri) {
+            // Called from Source Control context menu
+            localPath = item.resourceUri.fsPath;
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            targetProfile = mapping?.profile || profile;
+            remotePath = profileManager.resolveRemotePath(localPath, profile);
+        } else if (item instanceof vscode.Uri) {
+            // Called from local file explorer or editor context menu
+            localPath = item.fsPath;
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            targetProfile = mapping?.profile || profile;
+            remotePath = profileManager.resolveRemotePath(localPath, profile);
+        } else {
+            // Prompt for remote path
+            const inputPath = await vscode.window.showInputBox({
+                prompt: 'Enter remote file path to download and overwrite local',
+                placeHolder: '/path/to/file.txt'
+            });
+            
+            if (!inputPath) {
+                return;
+            }
+            remotePath = inputPath;
+            localPath = profileManager.resolveLocalPath(remotePath, profile);
+            const relativePath = path.relative(workspaceRoot, localPath).replace(/\\/g, '/');
+            const mapping = profileManager.getProfileForFolder(relativePath);
+            if (mapping) {
+                targetProfile = mapping.profile;
+            }
+        }
+
+        // Explicit overwrite confirmation via warning modal
+        const confirm = await vscode.window.showWarningMessage(
+            `Overwrite local file: ${localPath} with remote file?`,
+            { modal: true },
+            'Overwrite'
+        );
+        if (confirm !== 'Overwrite') {
+            return;
+        }
+
+        // Ensure directory exists
+        await ensureDir(path.dirname(localPath));
+
+        // Add to queue
+        queue.addDownload(remotePath, localPath, 0, targetProfile);
+        
+        showAutoDismissNotification(`Downloading and overwriting: ${path.posix.basename(remotePath)}`);
+        logger.info(`Queued download and overwrite: ${remotePath} -> ${localPath}`);
+
+    } catch (error) {
+        logger.error('Overwrite download failed', error as Error);
+        vscode.window.showErrorMessage(`Overwrite download failed: ${(error as Error).message}`);
+    }
 }

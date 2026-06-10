@@ -6,7 +6,7 @@ import { FtpQueue } from '../ftp/FtpQueue';
 import { IgnoreManager } from '../config/IgnoreManager';
 import { ProfileManager } from '../config/ProfileManager';
 import { logger } from '../utils/logger';
-import { getWorkspaceRoot, localToRemotePath, getAllFiles, getFileStats } from '../utils/fileUtils';
+import { getWorkspaceRoot, localToRemotePath, getAllFiles, getFileStats, showAutoDismissNotification } from '../utils/fileUtils';
 import { FtpProfile } from '../types';
 
 /**
@@ -225,7 +225,7 @@ async function uploadFiles(
         const message = uploadItems.length === 1
             ? `Uploading: ${path.basename(uploadItems[0].localPath)}`
             : `Uploading ${uploadItems.length} files...`;
-        vscode.window.showInformationMessage(message);
+        showAutoDismissNotification(message);
         logger.info(`Queued ${uploadItems.length} files for upload`);
 
         if (refreshExplorer) {

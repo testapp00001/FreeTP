@@ -3,7 +3,7 @@ import { FtpClient } from './FtpClient';
 import { FtpConnectionManager } from './FtpConnectionManager';
 import { TransferItem, TransferHistoryItem, FtpProfile } from '../types';
 import { logger } from '../utils/logger';
-import { generateId, formatFileSize, formatDuration } from '../utils/fileUtils';
+import { generateId, formatFileSize, formatDuration, showAutoDismissNotification } from '../utils/fileUtils';
 
 /**
  * High-performance transfer queue with parallel connections
@@ -181,7 +181,7 @@ export class FtpQueue {
                 if (failed > 0) {
                     vscode.window.showWarningMessage(message);
                 } else {
-                    vscode.window.showInformationMessage(message);
+                    showAutoDismissNotification(message);
                 }
             }
         }

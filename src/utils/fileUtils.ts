@@ -140,3 +140,17 @@ export function getTempFilePath(remotePath: string): string {
     const uniqueName = `${Date.now()}-${fileName}`;
     return path.join(tempDir, uniqueName);
 }
+
+/**
+ * Show a notification message that automatically closes after a specified duration
+ */
+export function showAutoDismissNotification(message: string, durationMs: number = 3000): void {
+    vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification,
+        title: message,
+        cancellable: false
+    }, async () => {
+        await new Promise(resolve => setTimeout(resolve, durationMs));
+    });
+}
+
