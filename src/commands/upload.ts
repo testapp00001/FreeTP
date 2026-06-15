@@ -34,6 +34,13 @@ export function registerUploadCommands(
         })
     );
 
+    // Upload from Source Control (SCM) - supports multi-selection
+    context.subscriptions.push(
+        vscode.commands.registerCommand('freetp.uploadScmFiles', async (...resourceStates: any[]) => {
+            await uploadScmFiles(connectionManager, queue, ignoreManager, profileManager, resourceStates, refreshExplorer);
+        })
+    );
+
     // Auto upload on save
     context.subscriptions.push(
         vscode.workspace.onDidSaveTextDocument(async (document) => {
@@ -299,5 +306,31 @@ async function uploadFolders(
 ): Promise<void> {
     // Reuse uploadFiles which handles both files and folders
     await uploadFiles(connectionManager, queue, ignoreManager, profileManager, uri, selectedItems, refreshExplorer);
+}
+
+/**
+ * Upload files selected in Source Control (SCM) - supports multi-selection
+ */
+async function uploadScmFiles(
+    connectionManager: FtpConnectionManager,
+    queue: FtpQueue,
+    ignoreManager: IgnoreManager,
+    profileManager: ProfileManager,
+    resourceStates: any[],
+    refreshExplorer?: () => void
+): Promise<void> {
+    if (!resourceStates || resourceStates.length === 0) {
+        return;
+    }
+    // Delegate to uploadFiles, passing the first state as uri and the full array as selectedItems
+    await uploadFiles(
+        connectionManager,
+        queue,
+        ignoreManager,
+        profileManager,
+        resourceStates[0],
+        resourceStates,
+        refreshExplorer
+    );
 }
 

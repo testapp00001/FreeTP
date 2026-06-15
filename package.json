@@ -2,7 +2,7 @@
   "name": "freetp",
   "displayName": "FreeTP",
   "description": "A powerful FTP extension for VS Code - Connect, sync, compare, and transfer files with ease",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "publisher": "freetp",
   "engines": {
     "vscode": "^1.120.0"
@@ -43,11 +43,13 @@
         },
         {
           "id": "ftpQueue",
-          "name": "Transfer Queue"
+          "name": "Transfer Queue",
+          "icon": ""
         },
         {
           "id": "ftpHistory",
-          "name": "Transfer History"
+          "name": "Transfer History",
+          "icon": ""
         }
       ]
     },
@@ -70,6 +72,11 @@
       {
         "command": "freetp.uploadFile",
         "title": "FreeTP: Upload File",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "freetp.uploadScmFiles",
+        "title": "FreeTP: Upload Changed File(s)",
         "icon": "$(cloud-upload)"
       },
       {
@@ -304,7 +311,7 @@
       ],
       "scm/resourceState/context": [
         {
-          "command": "freetp.uploadFile",
+          "command": "freetp.uploadScmFiles",
           "when": "freetp.connected",
           "group": "freetp@1"
         },
